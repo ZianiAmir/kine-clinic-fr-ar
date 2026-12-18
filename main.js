@@ -1,6 +1,6 @@
 'use strict';
 
-const { app, BrowserWindow, ipcMain, dialog, shell } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs');
 const crypto = require('node:crypto');
@@ -422,24 +422,6 @@ async function restoreBackup() {
   session = null;
   return true;
 }
-async function openReminder(input) {
-  logged();
-  const appointmentId = id(input.appointment_id, 'Rendez-vous');
-  const appointment = one(`SELECT a.*,p.phone,c.name AS clinic_name FROM appointments a JOIN patients p ON p.id=a.patient_id LEFT JOIN clinic c ON c.id=1 WHERE a.id=?`, appointmentId);
-  if (!appointment) throw new Error('Rendez-vous introuvable.');
-  let phone = String(appointment.phone || '').replace(/\D/g, '');
-  if (phone.startsWith('0') && phone.length === 10) phone = `213${phone.slice(1)}`;
-  else if (phone.length === 9) phone = `213${phone}`;
-  if (phone.length < 10 || phone.length > 15) throw new Error('Le numéro du patient est absent ou invalide.');
-  const when = new Date(appointment.start_at);
-  const formatted = `${String(when.getDate()).padStart(2, '0')}/${String(when.getMonth() + 1).padStart(2, '0')}/${when.getFullYear()} à ${String(when.getHours()).padStart(2, '0')}:${String(when.getMinutes()).padStart(2, '0')}`;
-  const message = `Bonjour, rappel de votre rendez-vous au cabinet ${appointment.clinic_name || 'KINE-CLINIC'} le ${formatted}. Pour le modifier, contactez le cabinet.`;
-  const url = `https://wa.me/${phone}?text=${encodeURIComponent(message)}`;
-  await shell.openExternal(url);
-  audit('appointment', appointmentId, 'reminder_opened');
-  return true;
-}
-
 const api = {
   'auth.state': () => ({ first: !one('SELECT 1 FROM users'), session: session ? { id: session.id, username: session.username, role: session.role } : null }),
   'auth.create': input => {
@@ -488,7 +470,6 @@ const api = {
   'courses.save': saveCourse,
   'appointments.list': listAppointments,
   'appointments.save': saveAppointment,
-  'appointments.reminder': openReminder,
   'sessions.list': listSessions,
   'sessions.save': saveSession,
   'invoices.list': listInvoices,

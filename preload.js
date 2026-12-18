@@ -5,7 +5,7 @@ const allowedCommands = new Set([
   'auth.state', 'auth.create', 'auth.login', 'auth.logout', 'dashboard',
   'clinic.get', 'clinic.save', 'practitioners.list', 'practitioners.add',
   'patients.list', 'patients.search', 'patients.get', 'patients.save', 'records.save', 'courses.save',
-  'appointments.list', 'appointments.save', 'appointments.reminder',
+  'appointments.list', 'appointments.save',
   'sessions.list', 'sessions.save', 'invoices.list', 'invoices.save', 'payments.add',
   'reports', 'backup.export', 'backup.restore'
 ]);

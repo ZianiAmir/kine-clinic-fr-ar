@@ -1,9 +1,9 @@
-KINE-CLINIC 2.1.3 — INSTALLATEUR WINDOWS
+KINE-CLINIC 2.1.4 — INSTALLATEUR WINDOWS
 
 Le programme d’installation pèse environ 100 Mo et demande environ 320 Mo d’espace disque après installation. Cette taille comprend le moteur Chromium d’Electron, nécessaire au fonctionnement local de l’application. Les langues inutiles du moteur Electron ont été retirées pour alléger le package. L’interface propose le français et l’arabe ; le choix de langue est mémorisé sur cet ordinateur et l’arabe active la mise en page de droite à gauche.
 
 INSTALLATION
-1. Double-cliquez sur KINE-CLINIC-2.1.3-Windows-x64-Setup.exe.
+1. Double-cliquez sur KINE-CLINIC-2.1.4-Windows-x64-Setup.exe.
 2. Si Windows affiche un avertissement d’éditeur inconnu, vérifiez que le fichier provient de la livraison KINE-CLINIC attendue, puis choisissez « Informations complémentaires » et « Exécuter quand même ».
 3. Choisissez le dossier d’installation, puis terminez l’assistant.
 4. Lancez KINE-CLINIC depuis le raccourci du Bureau ou le menu Démarrer.
@@ -21,11 +21,11 @@ Une sauvegarde vérifiée est créée automatiquement chaque jour. L’applicati
 
 Pour protéger les données contre une panne ou la perte de l’ordinateur, ouvrez Paramètres, puis exportez une sauvegarde vers un support externe sécurisé. Pour restaurer une copie, choisissez Paramètres > Restaurer une sauvegarde. L’application crée une copie de la base actuelle avant le remplacement et ferme la session après restauration.
 
-AGENDA ET RAPPELS
-Les conflits d’horaires sont contrôlés par praticien. Le rappel WhatsApp est facultatif et nécessite Internet; il ouvre un message prérempli que vous pouvez vérifier avant de l’envoyer.
+AGENDA
+Les conflits d’horaires sont contrôlés par praticien.
 
 TABLEAU DE BORD
-Le tableau de bord affiche la date et l’heure locales en direct, les rendez-vous du jour avec accès au dossier patient, la recherche de patients et le montant total restant à percevoir. La recherche, les dossiers, l’agenda et la facturation fonctionnent localement; seule l’ouverture facultative d’un rappel WhatsApp nécessite Internet.
+Le tableau de bord affiche la date et l’heure locales en direct, les rendez-vous du jour avec accès au dossier patient, la recherche de patients et le montant total restant à percevoir. La recherche, les dossiers, l’agenda et la facturation fonctionnent localement, sans connexion Internet.
 
 AIDE AU DÉVELOPPEMENT
 Installez Node.js 22 ou une version compatible. Dans le dossier du projet, exécutez :

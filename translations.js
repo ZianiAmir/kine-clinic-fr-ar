@@ -133,7 +133,6 @@ window.KINE_TRANSLATIONS = Object.freeze({
   "Praticien": "المعالج",
   "Prestation": "الخدمة",
   "À attribuer": "غير محدد",
-  "Rappel WhatsApp": "تذكير عبر واتساب",
   "Aucun rendez-vous sur cette période.": "لا توجد مواعيد خلال هذه الفترة.",
   "＋ Nouveau rendez-vous": "＋ موعد جديد",
   "Historique des prises en charge réalisées.": "سجل جلسات الرعاية المنفذة.",
@@ -230,7 +229,6 @@ window.KINE_TRANSLATIONS = Object.freeze({
   "Autre": "أخرى",
   "Référence (facultatif)": "المرجع (اختياري)",
   "Enregistrer le paiement": "حفظ الدفعة",
-  "WhatsApp a été ouvert avec un rappel neutre. Vérifiez le destinataire et le message avant l’envoi.": "تم فتح واتساب مع تذكير محايد. تحقق من المستلم والرسالة قبل الإرسال.",
   "Sauvegarde exportée et vérifiée.": "تم تصدير النسخة الاحتياطية والتحقق منها.",
   "Restaurer cette sauvegarde remplacera les données actuelles. Une copie de sécurité sera créée avant le remplacement. Continuer ?": "ستؤدي استعادة هذه النسخة الاحتياطية إلى استبدال البيانات الحالية. ستُنشأ نسخة أمان قبل الاستبدال. هل تريد المتابعة؟",
   "Sauvegarde restaurée. Reconnectez-vous.": "تمت استعادة النسخة الاحتياطية. سجّل الدخول مجددًا."

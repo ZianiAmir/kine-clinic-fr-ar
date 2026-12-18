@@ -195,6 +195,11 @@ test('intégration Electron : dossiers, agenda, séances, paiements et sauvegard
   await until(() => client.evaluate(`document.querySelector('#content h1')?.textContent === 'المرضى' && document.querySelector('#patientSearch')?.placeholder === 'الاسم أو الهاتف أو رقم الملف'`));
   await client.evaluate(`document.querySelector('[data-language="fr"]').click()`);
   await until(() => client.evaluate(`document.documentElement.lang === 'fr' && document.documentElement.dir === 'ltr' && document.querySelector('[data-nav="patients"]')?.textContent.includes('Patients')`));
+  await client.evaluate(`(() => { S.view='agenda'; return render() })()`);
+  await until(() => client.evaluate(`document.querySelector('#content h1')?.textContent === 'Agenda'`));
+  assert.equal(await client.evaluate(`Boolean(document.querySelector('[data-action="reminder"]'))`), false, 'aucune action de rappel externe ne doit figurer dans l’agenda');
+  const removedReminder = await client.evaluate(`window.kineClinic.invoke('appointments.reminder', { appointment_id: 7 })`);
+  assert.equal(removedReminder.ok, false, 'l’ancien canal IPC de rappel doit être retiré');
 
   const report = await client.evaluate(`window.kineClinic.invoke('reports')`);
   assert.equal(report.ok, true, report.message);

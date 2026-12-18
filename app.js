@@ -195,7 +195,7 @@ async function patientView() {
 async function appointmentViewDate() { return S.mode === 'week' ? S.date : S.date; }
 async function agendaView() {
   S.items = await call('appointments.list', { date: await appointmentViewDate(), mode: S.mode });
-  const rows = S.items.map(item => `<tr><td><b>${esc(item.start_at.slice(0, 10) === S.date && S.mode === 'day' ? '' : dateLabel(item.start_at))}</b> ${esc(item.start_at.slice(11, 16))}–${esc(item.end_at.slice(11, 16))}</td><td><button class="text-button patient-link" data-action="patient-file" data-id="${item.patient_id}">${esc(item.patient)}</button></td><td>${esc(item.practitioner || 'À attribuer')}</td><td>${esc(item.type || 'Séance')}</td><td><span class="pill ${item.status === 'confirmed' ? 'good' : ''}">${statusLabel(item.status)}</span></td><td class="row-actions"><button class="secondary small-button" data-action="edit-appointment" data-id="${item.id}">Modifier</button><button class="text-button" data-action="reminder" data-id="${item.id}">Rappel WhatsApp</button></td></tr>`);
+  const rows = S.items.map(item => `<tr><td><b>${esc(item.start_at.slice(0, 10) === S.date && S.mode === 'day' ? '' : dateLabel(item.start_at))}</b> ${esc(item.start_at.slice(11, 16))}–${esc(item.end_at.slice(11, 16))}</td><td><button class="text-button patient-link" data-action="patient-file" data-id="${item.patient_id}">${esc(item.patient)}</button></td><td>${esc(item.practitioner || 'À attribuer')}</td><td>${esc(item.type || 'Séance')}</td><td><span class="pill ${item.status === 'confirmed' ? 'good' : ''}">${statusLabel(item.status)}</span></td><td class="row-actions"><button class="secondary small-button" data-action="edit-appointment" data-id="${item.id}">Modifier</button></td></tr>`);
   $('#content').innerHTML = page('Agenda', 'Planifier et suivre les rendez-vous du cabinet.', `<div class="toolbar agenda-toolbar"><div class="toolbar-group"><label class="inline-label" for="agendaDate">Afficher</label><select id="agendaMode"><option value="day" ${S.mode === 'day' ? 'selected' : ''}>Une journée</option><option value="week" ${S.mode === 'week' ? 'selected' : ''}>La semaine</option></select><input type="date" id="agendaDate" value="${esc(S.date)}"></div><span class="muted">${S.items.length} rendez-vous</span></div>${table(['Horaire', 'Patient', 'Praticien', 'Prestation', 'Statut', ''], rows, 'Aucun rendez-vous sur cette période.') }<div id="notice" class="notice" hidden></div>`, '<button data-action="new-appointment">＋ Nouveau rendez-vous</button>');
   $('#agendaDate').onchange = event => { S.date = event.target.value || today(); render(); };
   $('#agendaMode').onchange = event => { S.mode = event.target.value; render(); };
@@ -277,11 +277,6 @@ async function paymentForm(invoiceId) {
   const balance = Math.max(0, invoice.total - invoice.paid);
   modal(`Règlement · ${esc(invoice.number)}`, `<p class="muted">Solde restant : <strong>${money(balance)}</strong></p><div class="formgrid">${input('amount', 'Montant reçu (DA)', balance, 'number', `min="1" max="${balance}" required`)}${input('payment_date', 'Date du paiement', today(), 'date', 'required')}${select('method', 'Mode de paiement', ['Espèces', 'Carte', 'Virement', 'Chèque', 'Autre'].map(method => ({ value: method, label: method })), 'Espèces')}${input('reference', 'Référence (facultatif)', '')}</div>`, values => call('payments.add', { ...values, invoice_id: invoiceId }), 'Enregistrer le paiement');
 }
-async function exportReminder(appointmentId) {
-  try { await call('appointments.reminder', { appointment_id: appointmentId }); notify('WhatsApp a été ouvert avec un rappel neutre. Vérifiez le destinataire et le message avant l’envoi.'); }
-  catch (error) { notify(error.message); }
-}
-
 document.addEventListener('click', async event => {
   const target = event.target.closest('[data-action], [data-nav], [data-language]');
   if (!target) return;
@@ -303,7 +298,6 @@ document.addEventListener('click', async event => {
     else if (action === 'new-session-for-patient') await sessionForm({}, Number(targetId));
     else if (action === 'new-invoice') await invoiceForm();
     else if (action === 'payment') await paymentForm(targetId);
-    else if (action === 'reminder') await exportReminder(targetId);
     else if (action === 'backup') { if (await call('backup.export')) notify('Sauvegarde exportée et vérifiée.'); }
     else if (action === 'restore') {
       if (window.confirm('Restaurer cette sauvegarde remplacera les données actuelles. Une copie de sécurité sera créée avant le remplacement. Continuer ?')) {
