@@ -28,6 +28,13 @@ function logged() {
     session = null;
     throw new Error('Session expirée. Reconnectez-vous.');
   }
+  const account = one('SELECT username,role,active FROM users WHERE id=?', session.id);
+  if (!account || !account.active || !['admin', 'practitioner', 'reception'].includes(account.role)) {
+    session = null;
+    throw new Error('Compte désactivé ou rôle invalide. Reconnectez-vous.');
+  }
+  session.username = account.username;
+  session.role = account.role;
   session.lastActivity = Date.now();
 }
 function admin() {
@@ -90,12 +97,14 @@ function openDatabase() {
     CREATE TABLE IF NOT EXISTS activity_log(id INTEGER PRIMARY KEY,user_id INTEGER,entity_type TEXT,entity_id TEXT,action TEXT,created_at TEXT);
     CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY,value TEXT);
   `);
+  ensureColumn('users', 'practitioner_id', 'INTEGER');
   ensureColumn('appointments', 'practitioner_id', 'INTEGER REFERENCES practitioners(id)');
   ensureColumn('appointments', 'course_id', 'INTEGER REFERENCES treatment_courses(id)');
   ensureColumn('sessions', 'appointment_id', 'INTEGER REFERENCES appointments(id)');
   ensureColumn('sessions', 'course_id', 'INTEGER REFERENCES treatment_courses(id)');
   db.exec('CREATE INDEX IF NOT EXISTS idx_appointments_start ON appointments(start_at,status); CREATE INDEX IF NOT EXISTS idx_sessions_patient_date ON sessions(patient_id,session_date); CREATE INDEX IF NOT EXISTS idx_courses_patient_status ON treatment_courses(patient_id,status); CREATE INDEX IF NOT EXISTS idx_payments_date ON payments(payment_date);');
   migrateLegacy();
+  db.exec("UPDATE users SET role=CASE WHEN role='admin' THEN 'admin' WHEN role IN ('practitioner','praticien') THEN 'practitioner' ELSE 'reception' END WHERE role NOT IN ('admin','practitioner','reception');");
   if (!one('SELECT 1 FROM clinic WHERE id=1')) db.prepare('INSERT INTO clinic(id,name,updated_at) VALUES(1,?,?)').run('KINE-CLINIC', now());
   if (!one('SELECT 1 FROM practitioners WHERE active=1')) db.prepare('INSERT INTO practitioners(name) VALUES(?)').run('Praticien principal');
   db.exec('PRAGMA user_version=2;');
@@ -295,6 +304,41 @@ function addPayment(input) {
 }
 
 function listPractitioners() { logged(); return all('SELECT id,name FROM practitioners WHERE active=1 ORDER BY name'); }
+function listAccounts() { admin(); return all('SELECT u.id,u.username,u.role,u.active,u.practitioner_id,p.name AS practitioner,u.created_at,u.updated_at FROM users u LEFT JOIN practitioners p ON p.id=u.practitioner_id ORDER BY u.role,u.username'); }
+function saveAccount(input) {
+  admin();
+  const username=String(input.username||'').trim();
+  const role=String(input.role||'');
+  const active=input.active === false || input.active === '0' || input.active === 'false' ? 0 : 1;
+  const password=String(input.password||'');
+  const practitionerName=String(input.practitioner_name||'').trim().slice(0,100);
+  if (!/^[\p{L}\p{N}_.-]{3,80}$/u.test(username)) throw new Error('Utilisez au moins 3 caractères pour le nom d’utilisateur.');
+  if (!['practitioner','reception'].includes(role)) throw new Error('Le rôle sélectionné est invalide.');
+  if (!practitionerName || practitionerName.length < 2) throw new Error('Le nom du praticien ou du membre d’accueil est obligatoire.');
+  if (input.id) {
+    const accountId=id(input.id,'Compte'); const current=one('SELECT * FROM users WHERE id=?',accountId);
+    if (!current) throw new Error('Compte introuvable.');
+    if (current.role==='admin' || accountId===session.id) throw new Error('Le compte administrateur connecté ne peut pas être modifié ici.');
+    if (!active && current.active && one("SELECT COUNT(*) AS n FROM users WHERE role='admin' AND active=1").n<1) throw new Error('Au moins un administrateur actif doit être conservé.');
+    if (password && password.length < 10) throw new Error('Le nouveau mot de passe doit contenir au moins 10 caractères.');
+    const duplicate=one('SELECT id FROM users WHERE username=? AND id<>?',username,accountId); if (duplicate) throw new Error('Ce nom d’utilisateur est déjà utilisé.');
+    return transaction(()=>{
+      let practitionerId=current.practitioner_id;
+      if (role==='practitioner') { if (practitionerId) db.prepare('UPDATE practitioners SET name=?,active=1 WHERE id=?').run(practitionerName,practitionerId); else practitionerId=db.prepare('INSERT INTO practitioners(name) VALUES(?)').run(practitionerName).lastInsertRowid; }
+      else { if (practitionerId) db.prepare('UPDATE practitioners SET active=0 WHERE id=?').run(practitionerId); practitionerId=null; }
+      if (password) { const salt=crypto.randomBytes(16).toString('hex'); db.prepare('UPDATE users SET username=?,role=?,active=?,practitioner_id=?,password_salt=?,password_hash=?,updated_at=? WHERE id=?').run(username,role,active,practitionerId,salt,hash(password,salt),now(),accountId); }
+      else db.prepare('UPDATE users SET username=?,role=?,active=?,practitioner_id=?,updated_at=? WHERE id=?').run(username,role,active,practitionerId,now(),accountId);
+      audit('user',accountId,'update'); return accountId;
+    });
+  }
+  if (password.length < 10) throw new Error('Le mot de passe doit contenir au moins 10 caractères.');
+  if (one('SELECT id FROM users WHERE username=?',username)) throw new Error('Ce nom d’utilisateur est déjà utilisé.');
+  return transaction(()=>{
+    let practitionerId=null; if (role==='practitioner') practitionerId=db.prepare('INSERT INTO practitioners(name) VALUES(?)').run(practitionerName).lastInsertRowid;
+    const salt=crypto.randomBytes(16).toString('hex'); const result=db.prepare('INSERT INTO users(username,password_salt,password_hash,role,active,practitioner_id,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?)').run(username,salt,hash(password,salt),role,active,practitionerId,now(),now());
+    audit('user',result.lastInsertRowid,'create'); return result.lastInsertRowid;
+  });
+}
 function listPatients() { logged(); return all(`SELECT p.*,COUNT(s.id) AS sessions_count FROM patients p LEFT JOIN sessions s ON s.patient_id=p.id GROUP BY p.id ORDER BY p.last_name,p.first_name`); }
 function patientDetails(value) {
   logged();
@@ -423,7 +467,7 @@ async function restoreBackup() {
   return true;
 }
 const api = {
-  'auth.state': () => ({ first: !one('SELECT 1 FROM users'), session: session ? { id: session.id, username: session.username, role: session.role } : null }),
+  'auth.state': () => { if (session) logged(); return { first: !one('SELECT 1 FROM users'), session: session ? { id: session.id, username: session.username, role: session.role } : null }; },
   'auth.create': input => {
     if (one('SELECT 1 FROM users')) throw new Error('Le compte administrateur existe déjà.');
     const username = String(input.username || '').trim().slice(0, 80);
@@ -441,11 +485,14 @@ const api = {
     const salt = user?.password_salt || 'kine-clinic-invalid-user-salt';
     const candidate = hash(String(input.password || ''), salt);
     if (!user || !crypto.timingSafeEqual(Buffer.from(candidate), Buffer.from(user.password_hash))) throw new Error('Identifiants incorrects.');
-    session = { id: user.id, username: user.username, role: user.role, lastActivity: Date.now() };
+    const role=['admin','practitioner','reception'].includes(user.role) ? user.role : 'reception';
+    session = { id: user.id, username: user.username, role, lastActivity: Date.now() };
     return { id: session.id, username: session.username, role: session.role };
   },
   'auth.logout': () => { logged(); session = null; return true; },
-  'dashboard': dashboard,
+  'dashboard': () => { const data=dashboard(); if (session.role!=='admin') { delete data.invoices; delete data.paid; delete data.balanceDue; delete data.backup; } return data; },
+  'accounts.list': listAccounts,
+  'accounts.save': saveAccount,
   'clinic.get': () => { logged(); return one('SELECT * FROM clinic WHERE id=1'); },
   'clinic.save': input => {
     admin();
@@ -509,7 +556,19 @@ app.whenReady().then(async () => {
     if (!trustedMainFrame(event)) return { ok: false, message: 'Appel non autorisé.' };
     try {
       if (!Object.hasOwn(api, command)) throw new Error('Commande inconnue.');
-      return { ok: true, data: await api[command](payload || {}) };
+      const role=session?.role;
+      const common=new Set(['auth.state','auth.create','auth.login','auth.logout']);
+      const adminOnly=new Set(['clinic.get','clinic.save','practitioners.add','accounts.list','accounts.save','reports','backup.export','backup.restore']);
+      const practitioner=new Set(['dashboard','practitioners.list','patients.list','patients.search','patients.get','patients.save','records.save','courses.save','appointments.list','appointments.save','sessions.list','sessions.save']);
+      const reception=new Set(['dashboard','practitioners.list','patients.list','patients.search','patients.get','patients.save','appointments.list','appointments.save']);
+      if (!common.has(command)) { logged(); if (role==='admin') {} else if (adminOnly.has(command)) throw new Error('Autorisation administrateur requise.'); else if (role==='practitioner' && !practitioner.has(command)) throw new Error('Cette action n’est pas autorisée pour le rôle praticien.'); else if (role==='reception' && !reception.has(command)) throw new Error('Cette action n’est pas autorisée pour le rôle accueil.'); else if (!['admin','practitioner','reception'].includes(role)) throw new Error('Rôle de compte invalide.'); }
+      const result=await api[command](payload || {});
+      if (command==='patients.get' && role==='reception' && result) { const patient={...result.patient}; delete patient.notes; delete patient.payer; return { ok:true, data:{ patient, record:{}, courses:[], sessions:[], appointments:result.appointments.map(({notes,...a})=>a), invoices:[] } }; }
+      if (command==='patients.get' && role==='practitioner' && result) result.invoices=[];
+      if (command==='patients.list' && role==='reception') return { ok:true, data:result.map(({notes,payer,sessions_count,...patient})=>patient) };
+      if ((command==='appointments.list' || command==='dashboard') && role!=='admin' && Array.isArray(result)) return { ok:true, data:result.map(({notes,phone,...appointment})=>appointment) };
+      if (command==='dashboard' && role!=='admin') result.appointments=result.appointments.map(({notes,phone,...appointment})=>appointment);
+      return { ok: true, data: result };
     } catch (error) {
       return { ok: false, message: error.message || 'Une erreur est survenue.' };
     }

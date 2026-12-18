@@ -3,6 +3,7 @@
 const { contextBridge, ipcRenderer } = require('electron');
 const allowedCommands = new Set([
   'auth.state', 'auth.create', 'auth.login', 'auth.logout', 'dashboard',
+  'accounts.list', 'accounts.save',
   'clinic.get', 'clinic.save', 'practitioners.list', 'practitioners.add',
   'patients.list', 'patients.search', 'patients.get', 'patients.save', 'records.save', 'courses.save',
   'appointments.list', 'appointments.save',
