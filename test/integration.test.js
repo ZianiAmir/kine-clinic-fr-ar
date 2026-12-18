@@ -1,0 +1,207 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { spawn } = require('node:child_process');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const net = require('node:net');
+const { setTimeout: delay } = require('node:timers/promises');
+
+const project = path.resolve(__dirname, '..');
+
+async function freePort() {
+  return new Promise((resolve, reject) => {
+    const server = net.createServer();
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', () => {
+      const { port } = server.address();
+      server.close(error => error ? reject(error) : resolve(port));
+    });
+  });
+}
+
+async function until(fn, timeout = 30000) {
+  const end = Date.now() + timeout;
+  let last;
+  while (Date.now() < end) {
+    try {
+      const value = await fn();
+      if (value) return value;
+    } catch (error) { last = error; }
+    await delay(200);
+  }
+  throw last || new Error('Délai dépassé pendant le démarrage d’Electron.');
+}
+
+function connectCDP(url) {
+  return new Promise((resolve, reject) => {
+    const ws = new WebSocket(url);
+    let nextId = 0;
+    const pending = new Map();
+    ws.addEventListener('open', () => resolve({
+      evaluate(expression) {
+        const id = ++nextId;
+        return new Promise((res, rej) => {
+          pending.set(id, { res, rej });
+          ws.send(JSON.stringify({ id, method: 'Runtime.evaluate', params: { expression, awaitPromise: true, returnByValue: true } }));
+        });
+      },
+      close() { ws.close(); }
+    }));
+    ws.addEventListener('error', reject);
+    ws.addEventListener('message', event => {
+      const message = JSON.parse(String(event.data));
+      if (!message.id || !pending.has(message.id)) return;
+      const item = pending.get(message.id);
+      pending.delete(message.id);
+      if (message.error) item.rej(new Error(message.error.message));
+      else if (message.result?.exceptionDetails) item.rej(new Error(message.result.exceptionDetails.text));
+      else item.res(message.result?.result?.value);
+    });
+  });
+}
+
+const date = offset => {
+  const value = new Date();
+  value.setDate(value.getDate() + offset);
+  return `${value.getFullYear()}-${String(value.getMonth() + 1).padStart(2, '0')}-${String(value.getDate()).padStart(2, '0')}`;
+};
+
+test('intégration Electron : dossiers, agenda, séances, paiements et sauvegarde', { timeout: 90000 }, async t => {
+  if (process.platform !== 'linux' || !fs.existsSync('/usr/bin/xvfb-run')) {
+    t.skip('Test interactif réservé à Linux avec Xvfb.');
+    return;
+  }
+
+  const electron = require('electron');
+  const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'kine-clinic-test-'));
+  const { DatabaseSync } = require('node:sqlite');
+  const legacy = new DatabaseSync(path.join(profile, 'clinique.db'));
+  legacy.exec('CREATE TABLE patients(id INTEGER PRIMARY KEY,nom TEXT,naissance TEXT,telephone TEXT,notes TEXT); CREATE TABLE rdv(id INTEGER PRIMARY KEY,patient_id INTEGER,date TEXT,heure TEXT,statut TEXT,observation TEXT);');
+  legacy.prepare('INSERT INTO patients(id,nom,naissance,telephone,notes) VALUES(?,?,?,?,?)').run(42, 'Patient Fictif', '1988-04-15', '0000000001', 'Dossier de test fictif');
+  legacy.prepare('INSERT INTO rdv(id,patient_id,date,heure,statut,observation) VALUES(?,?,?,?,?,?)').run(7, 42, date(1), '09:00', 'Prévu', 'Rendez-vous antérieur');
+  legacy.close();
+  const port = await freePort();
+  const logPath = path.join(profile, 'electron.log');
+  const log = fs.openSync(logPath, 'w');
+  const child = spawn('/usr/bin/xvfb-run', ['-a', electron, '--no-sandbox', '--disable-gpu', `--remote-debugging-port=${port}`, `--user-data-dir=${profile}`, '.'], {
+    cwd: project,
+    env: { ...process.env, ELECTRON_DISABLE_SECURITY_WARNINGS: 'true' },
+    stdio: ['ignore', log, log]
+  });
+  let client;
+  t.after(async () => {
+    client?.close();
+    child.kill('SIGTERM');
+    await Promise.race([new Promise(resolve => child.once('exit', resolve)), delay(5000)]);
+    if (child.exitCode === null) child.kill('SIGKILL');
+    fs.closeSync(log);
+    fs.rmSync(profile, { recursive: true, force: true });
+  });
+
+  const page = await until(async () => {
+    if (child.exitCode !== null) throw new Error(`Electron s’est fermé. Consultez ${logPath}`);
+    const response = await fetch(`http://127.0.0.1:${port}/json`);
+    if (!response.ok) return null;
+    const pages = await response.json();
+    return pages.find(item => item.type === 'page' && item.webSocketDebuggerUrl);
+  });
+  client = await connectCDP(page.webSocketDebuggerUrl);
+  await until(() => client.evaluate(`Boolean(document.querySelector('#loginForm'))`));
+
+  const state = await client.evaluate(`window.kineClinic.invoke('auth.state')`);
+  assert.equal(state.ok, true);
+  assert.equal(state.data.first, true);
+  await client.evaluate(`(() => { const f=document.querySelector('#loginForm'); f.elements.username.value='admin-test'; f.elements.password.value='Test-Clinic-2026!'; f.requestSubmit(); return true })()`);
+  await until(() => client.evaluate(`Boolean(document.querySelector('[data-action="new-patient"]'))`));
+  assert.equal(await client.evaluate(`Boolean(document.querySelector('#dashboardDate') && document.querySelector('#dashboardTime') && document.querySelector('#dashboardSearch'))`), true, 'date, heure et recherche doivent apparaître sur le tableau de bord');
+  assert.equal(await client.evaluate(`Boolean(document.querySelector('#modal'))`), true, 'la fenêtre modale doit rester présente après connexion');
+
+  await client.evaluate(`document.querySelector('[data-action="new-patient"]').click()`);
+  await until(() => client.evaluate(`Boolean(document.querySelector('#modal[open] #modalForm'))`));
+  await client.evaluate(`(() => { const f=document.querySelector('#modalForm'); f.elements.first_name.value='TestPatient'; f.elements.last_name.value='Fictif'; f.elements.phone.value='0000000002'; f.requestSubmit(); return true })()`);
+  const patients = await until(async () => {
+    const response = await client.evaluate(`window.kineClinic.invoke('patients.list')`);
+    return response.ok && response.data.length ? response.data : null;
+  });
+  const migrated = patients.find(patient => patient.id === 42);
+  assert.ok(migrated, 'le dossier historique doit être conservé');
+  assert.equal(migrated.first_name, 'Patient');
+  assert.equal(migrated.last_name, 'Fictif');
+  assert.equal(migrated.phone, '0000000001');
+  const searchResult = await client.evaluate(`window.kineClinic.invoke('patients.search', 'Patient')`);
+  assert.equal(searchResult.ok, true, searchResult.message);
+  assert.ok(searchResult.data.some(patient => patient.id === 42), 'la recherche doit retrouver un dossier migré');
+  const inserted = patients.find(patient => patient.first_name === 'TestPatient');
+  assert.ok(inserted, 'le nouveau patient doit être enregistré');
+  const patientId = inserted.id;
+  const legacyAppointments = await client.evaluate(`window.kineClinic.invoke('appointments.list', ${JSON.stringify({ date: date(1), mode: 'day' })})`);
+  assert.equal(legacyAppointments.ok, true, legacyAppointments.message);
+  assert.ok(legacyAppointments.data.some(item => item.id === 7 && item.patient_id === 42), 'le rendez-vous historique reste lié au dossier');
+
+  const record = await client.evaluate(`window.kineClinic.invoke('records.save', ${JSON.stringify({ patient_id: patientId, reason: 'Lombalgie', allergies: 'Aucune connue', treatment_plan: 'Mobilité douce' })})`);
+  assert.equal(record.ok, true);
+  const course = await client.evaluate(`window.kineClinic.invoke('courses.save', ${JSON.stringify({ patient_id: patientId, title: 'Rééducation fonctionnelle', started_at: date(0), planned_sessions: '8' })})`);
+  assert.equal(course.ok, true, course.message);
+
+  const practitioners = await client.evaluate(`window.kineClinic.invoke('practitioners.list')`);
+  assert.equal(practitioners.ok, true);
+  const startAt = `${date(0)}T10:00`;
+  const endAt = `${date(0)}T10:30`;
+  const appointmentPayload = { patient_id: patientId, practitioner_id: practitioners.data[0].id, course_id: course.data, start_at: startAt, end_at: endAt, type: 'Séance', status: 'planned' };
+  const appointment = await client.evaluate(`window.kineClinic.invoke('appointments.save', ${JSON.stringify(appointmentPayload)})`);
+  assert.equal(appointment.ok, true, appointment.message);
+  const conflict = await client.evaluate(`window.kineClinic.invoke('appointments.save', ${JSON.stringify({ ...appointmentPayload, start_at: `${date(0)}T10:15`, end_at: `${date(0)}T10:45` })})`);
+  assert.equal(conflict.ok, false, 'un chevauchement du praticien doit être bloqué');
+
+  const sessionPayload = { patient_id: patientId, appointment_id: appointment.data, course_id: course.data, session_date: date(0), session_number: 1, pain_before: '5', pain_after: '3', treatment: 'Mobilisations douces' };
+  const session = await client.evaluate(`window.kineClinic.invoke('sessions.save', ${JSON.stringify(sessionPayload)})`);
+  assert.equal(session.ok, true, session.message);
+  const duplicate = await client.evaluate(`window.kineClinic.invoke('sessions.save', ${JSON.stringify(sessionPayload)})`);
+  assert.equal(duplicate.ok, false, 'un rendez-vous ne doit pas être lié à deux séances');
+  const detail = await client.evaluate(`window.kineClinic.invoke('patients.get', ${patientId})`);
+  assert.equal(detail.data.record.reason, 'Lombalgie');
+  assert.equal(detail.data.courses[0].completed_sessions, 1);
+  assert.equal(detail.data.appointments[0].status, 'completed');
+
+  const invoice = await client.evaluate(`window.kineClinic.invoke('invoices.save', ${JSON.stringify({ patient_id: patientId, issued_at: date(1), description: 'Bilan', amount: '6000', discount: '0' })})`);
+  assert.equal(invoice.ok, true, invoice.message);
+  const payment = await client.evaluate(`window.kineClinic.invoke('payments.add', ${JSON.stringify({ invoice_id: invoice.data, amount: '2500', payment_date: date(1), method: 'Espèces' })})`);
+  assert.equal(payment.ok, true, payment.message);
+  const overpayment = await client.evaluate(`window.kineClinic.invoke('payments.add', ${JSON.stringify({ invoice_id: invoice.data, amount: '4000', payment_date: date(1), method: 'Espèces' })})`);
+  assert.equal(overpayment.ok, false, 'un encaissement supérieur au solde doit être bloqué');
+  const invoices = await client.evaluate(`window.kineClinic.invoke('invoices.list')`);
+  assert.equal(invoices.data[0].paid, 2500);
+  assert.equal(invoices.data[0].balance, 3500);
+  const dashboard = await client.evaluate(`window.kineClinic.invoke('dashboard')`);
+  assert.equal(dashboard.ok, true, dashboard.message);
+  assert.equal(dashboard.data.balanceDue, 3500, 'le solde global doit additionner les montants encore dus');
+  assert.ok(dashboard.data.appointments.some(item => item.id === appointment.data && item.patient_id === patientId), 'le planning du jour doit inclure le rendez-vous créé');
+  await client.evaluate(`(() => { S.view='dashboard'; return render() })()`);
+  await until(() => client.evaluate(`Boolean(document.querySelector('[data-action="edit-appointment"][data-id="${appointment.data}"]'))`));
+  assert.equal(await client.evaluate(`document.querySelector('.dashboard-appointment [data-action="patient-file"]').dataset.id`), String(patientId));
+  await client.evaluate(`document.querySelector('.dashboard-appointment [data-action="patient-file"]').click()`);
+  await until(() => client.evaluate(`document.querySelector('#content h1')?.textContent.includes('TestPatient')`));
+  await client.evaluate(`document.querySelector('[data-nav="dashboard"]').click()`);
+  await until(() => client.evaluate(`Boolean(document.querySelector('#dashboardSearch'))`));
+  await client.evaluate(`(() => { const input=document.querySelector('#dashboardSearch'); input.value='Patient'; input.dispatchEvent(new Event('input', {bubbles:true})); return true })()`);
+  await until(() => client.evaluate(`Boolean(document.querySelector('#dashboardSearchResults [data-action="patient-file"][data-id="42"]'))`));
+  await client.evaluate(`document.querySelector('[data-language="ar"]').click()`);
+  await until(() => client.evaluate(`document.documentElement.lang === 'ar' && document.documentElement.dir === 'rtl' && document.querySelector('[data-nav="patients"]')?.textContent.includes('المرضى')`));
+  assert.equal(await client.evaluate(`localStorage.getItem('kine-clinic-language')`), 'ar', 'le choix arabe doit être mémorisé');
+  await client.evaluate(`document.querySelector('[data-nav="patients"]').click()`);
+  await until(() => client.evaluate(`document.querySelector('#content h1')?.textContent === 'المرضى' && document.querySelector('#patientSearch')?.placeholder === 'الاسم أو الهاتف أو رقم الملف'`));
+  await client.evaluate(`document.querySelector('[data-language="fr"]').click()`);
+  await until(() => client.evaluate(`document.documentElement.lang === 'fr' && document.documentElement.dir === 'ltr' && document.querySelector('[data-nav="patients"]')?.textContent.includes('Patients')`));
+
+  const report = await client.evaluate(`window.kineClinic.invoke('reports')`);
+  assert.equal(report.ok, true, report.message);
+  const backupDir = path.join(profile, 'backups');
+  await until(() => fs.existsSync(backupDir) && fs.readdirSync(backupDir).some(name => /^kine-clinic-auto-\d{4}-\d{2}-\d{2}\.db$/.test(name)));
+  const backup = fs.readdirSync(backupDir).find(name => name.endsWith('.db'));
+  const backupDb = new DatabaseSync(path.join(backupDir, backup));
+  assert.equal(backupDb.prepare('PRAGMA integrity_check').get().integrity_check, 'ok');
+  backupDb.close();
+});

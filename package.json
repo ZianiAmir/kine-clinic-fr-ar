@@ -1,0 +1,54 @@
+{
+  "name": "kine-clinic",
+  "version": "2.1.3",
+  "description": "Gestion professionnelle locale de cabinet de kinésithérapie",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "dist": "node scripts/build-installer.js",
+    "check": "node --check main.js && node --check preload.js && node --check app.js && node --check translations.js && node --check database-restore.js && node --check scripts/build-installer.js",
+    "test": "node --test"
+  },
+  "devDependencies": {
+    "electron": "^45.8.1",
+    "electron-builder": "^26.18.0"
+  },
+  "build": {
+    "appId": "dz.kineclinic.app",
+    "productName": "KINE-CLINIC",
+    "files": [
+      "main.js",
+      "preload.js",
+      "database-restore.js",
+      "index.html",
+      "translations.js",
+      "app.js",
+      "LISEZMOI.txt"
+    ],
+    "asar": true,
+    "win": {
+      "target": [
+        "nsis"
+      ],
+      "artifactName": "KINE-CLINIC-${version}-Windows-${arch}-Setup.${ext}",
+      "icon": "assets/kine-clinic.ico"
+    },
+    "electronLanguages": [
+      "fr",
+      "en-US",
+      "ar"
+    ],
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "KINE-CLINIC",
+      "deleteAppDataOnUninstall": false,
+      "runAfterFinish": true
+    }
+  },
+  "overrides": {
+    "tar": "^8.1.9"
+  }
+}
