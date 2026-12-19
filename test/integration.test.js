@@ -116,6 +116,14 @@ test('intégration Electron : dossiers, agenda, séances, paiements et sauvegard
   assert.equal(state.data.first, true);
   await client.evaluate(`(() => { const f=document.querySelector('#loginForm'); f.elements.username.value='admin-test'; f.elements.password.value='Test-Clinic-2026!'; f.requestSubmit(); return true })()`);
   await until(() => client.evaluate(`Boolean(document.querySelector('[data-action="new-patient"]'))`));
+  const authDb = new DatabaseSync(path.join(profile, 'clinique.db'));
+  authDb.prepare('INSERT INTO users(username,password_salt,password_hash,role,active,created_at,updated_at) VALUES(?,?,?,?,?,?,?)').run('hash-vide', 'sel-test', '', 'reception', 1, new Date().toISOString(), new Date().toISOString());
+  authDb.close();
+  const emptyHashLogin = await client.evaluate(`window.kineClinic.invoke('auth.login', ${JSON.stringify({ username: 'hash-vide', password: 'Mot-de-passe-test!' })})`);
+  assert.equal(emptyHashLogin.ok, false);
+  assert.equal(emptyHashLogin.message, 'Identifiants incorrects.', 'un hash vide doit produire un refus normal, pas une erreur technique');
+  const permissionState = await client.evaluate(`navigator.permissions.query({name:'geolocation'}).then(result=>result.state)`);
+  assert.equal(permissionState, 'denied', 'les permissions Chromium sont refusées par défaut');
   assert.equal(await client.evaluate(`Boolean(document.querySelector('#dashboardDate') && document.querySelector('#dashboardTime') && document.querySelector('#dashboardSearch'))`), true, 'date, heure et recherche doivent apparaître sur le tableau de bord');
   assert.equal(await client.evaluate(`Boolean(document.querySelector('#modal'))`), true, 'la fenêtre modale doit rester présente après connexion');
 
@@ -208,7 +216,7 @@ test('intégration Electron : dossiers, agenda, séances, paiements et sauvegard
   assert.equal(receptionAccount.ok, true, receptionAccount.message);
   const accounts = await client.evaluate(`window.kineClinic.invoke('accounts.list')`);
   assert.equal(accounts.ok, true);
-  assert.equal(accounts.data.length, 3, 'le compte admin et les deux comptes créés doivent être listés');
+  assert.equal(accounts.data.length, 4, 'le compte admin, le compte de hash malformé et les deux comptes créés doivent être listés');
   const protectedAdmin = await client.evaluate(`window.kineClinic.invoke('accounts.save', ${JSON.stringify({ id: accounts.data.find(item=>item.role==='admin').id, username:'admin-test', practitioner_name:'Admin', role:'reception', active:false })})`);
   assert.equal(protectedAdmin.ok, false, 'le compte administrateur ne doit pas pouvoir être rétrogradé');
   const updatedAccount = await client.evaluate(`window.kineClinic.invoke('accounts.save', ${JSON.stringify({ id: practitionerAccount.data, username:'praticien-modifie', practitioner_name:'Dr Test Modifié', role:'practitioner', active:true })})`);
@@ -251,7 +259,19 @@ test('intégration Electron : dossiers, agenda, séances, paiements et sauvegard
   assert.equal(await client.evaluate(`document.querySelector('#patientTable thead').textContent.includes('Séances')`), false, 'la liste accueil ne présente pas un compteur clinique absent');
   assert.equal(await client.evaluate(`document.querySelectorAll('#patientTable tbody tr:first-child td').length`), 4, 'la ligne accueil ne contient que les coordonnées, le statut et les actions');
   await client.evaluate(`window.kineClinic.invoke('auth.logout')`);
-  assert.equal((await client.evaluate(`window.kineClinic.invoke('auth.login', ${JSON.stringify({ username:'praticien-modifie', password:'mauvais-mot-de-passe' })})`)).ok, false, 'un mot de passe erroné ne doit pas ouvrir de session');
+  const wrongOnce = await client.evaluate(`window.kineClinic.invoke('auth.login', ${JSON.stringify({ username:'praticien-modifie', password:'mauvais-mot-de-passe' })})`);
+  assert.equal(wrongOnce.ok, false, 'un mot de passe erroné ne doit pas ouvrir de session');
+  const validAfterWrong = await client.evaluate(`window.kineClinic.invoke('auth.login', ${JSON.stringify({ username:'praticien-modifie', password:'Praticien-Test-2026!' })})`);
+  assert.equal(validAfterWrong.ok, true, 'une connexion réussie reste possible après une tentative erronée et réinitialise le compteur');
+  await client.evaluate(`window.kineClinic.invoke('auth.logout')`);
+  for (let i = 1; i <= 4; i++) {
+    const invalid = await client.evaluate(`window.kineClinic.invoke('auth.login', ${JSON.stringify({ username:'limite-test-inconnu', password:'mauvais-mot-de-passe' })})`);
+    assert.equal(invalid.message, 'Identifiants incorrects.', `le refus reste générique à la tentative ${i}`);
+  }
+  const fifthInvalid = await client.evaluate(`window.kineClinic.invoke('auth.login', ${JSON.stringify({ username:'limite-test-inconnu', password:'mauvais-mot-de-passe' })})`);
+  assert.equal(fifthInvalid.message, 'Trop de tentatives de connexion. Réessayez dans quelques minutes.');
+  const sixthInvalid = await client.evaluate(`window.kineClinic.invoke('auth.login', ${JSON.stringify({ username:'limite-test-inconnu', password:'mauvais-mot-de-passe' })})`);
+  assert.equal(sixthInvalid.message, fifthInvalid.message, 'les essais suivants sont refusés pendant le délai de blocage');
   const adminLogin = await client.evaluate(`window.kineClinic.invoke('auth.login', ${JSON.stringify({ username:'admin-test', password:'Test-Clinic-2026!' })})`);
   assert.equal(adminLogin.ok, true, adminLogin.message);
   await client.evaluate(`(()=>{S.session=${JSON.stringify(adminLogin.data)};S.view='dashboard';return render()})()`);

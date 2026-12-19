@@ -12,6 +12,11 @@ let db;
 let win;
 let session = null;
 const SESSION_IDLE_MS = 15 * 60 * 1000;
+const LOGIN_WINDOW_MS = 5 * 60 * 1000;
+const LOGIN_LOCK_MS = 5 * 60 * 1000;
+const LOGIN_ATTEMPT_LIMIT = 5;
+const MAX_LOGIN_TRACKED = 1000;
+const loginAttempts = new Map();
 const ALLOWED_APPOINTMENT_STATUS = new Set(['planned', 'confirmed', 'completed', 'cancelled', 'absent']);
 const PAYMENT_METHODS = new Set(['Espèces', 'Carte', 'Virement', 'Chèque', 'Autre']);
 const now = () => new Date().toISOString();
@@ -481,10 +486,36 @@ const api = {
   },
   'auth.login': input => {
     const username = String(input.username || '').trim();
+    const attemptKey = username.toLowerCase();
+    const attemptNow = Date.now();
+    for (const [key, state] of loginAttempts) {
+      if (attemptNow - state.windowStartedAt >= LOGIN_WINDOW_MS && (!state.lockUntil || state.lockUntil <= attemptNow)) loginAttempts.delete(key);
+    }
+    let attemptState = loginAttempts.get(attemptKey);
+    if (attemptState?.lockUntil > attemptNow) throw new Error('Trop de tentatives de connexion. Réessayez dans quelques minutes.');
+    if (attemptState && attemptNow - attemptState.windowStartedAt >= LOGIN_WINDOW_MS) {
+      loginAttempts.delete(attemptKey);
+      attemptState = null;
+    }
     const user = one('SELECT * FROM users WHERE username=? AND active=1', username);
     const salt = user?.password_salt || 'kine-clinic-invalid-user-salt';
     const candidate = hash(String(input.password || ''), salt);
-    if (!user || !crypto.timingSafeEqual(Buffer.from(candidate), Buffer.from(user.password_hash))) throw new Error('Identifiants incorrects.');
+    const candidateBytes = Buffer.from(candidate);
+    const storedBytes = Buffer.from(String(user?.password_hash || ''));
+    const matches = candidateBytes.length === storedBytes.length && crypto.timingSafeEqual(candidateBytes, storedBytes);
+    if (!user || !matches) {
+      const state = attemptState || { count: 0, windowStartedAt: attemptNow, lockUntil: 0 };
+      state.count += 1;
+      if (state.count >= LOGIN_ATTEMPT_LIMIT) state.lockUntil = attemptNow + LOGIN_LOCK_MS;
+      loginAttempts.set(attemptKey, state);
+      if (loginAttempts.size > MAX_LOGIN_TRACKED) {
+        const oldestKey = [...loginAttempts.keys()].find(key => key !== attemptKey);
+        if (oldestKey !== undefined) loginAttempts.delete(oldestKey);
+      }
+      if (state.lockUntil > attemptNow) throw new Error('Trop de tentatives de connexion. Réessayez dans quelques minutes.');
+      throw new Error('Identifiants incorrects.');
+    }
+    loginAttempts.delete(attemptKey);
     const role=['admin','practitioner','reception'].includes(user.role) ? user.role : 'reception';
     session = { id: user.id, username: user.username, role, lastActivity: Date.now() };
     return { id: session.id, username: session.username, role: session.role };
@@ -545,8 +576,10 @@ app.whenReady().then(async () => {
   win = new BrowserWindow({
     width: 1440, height: 920, minWidth: 850, minHeight: 620, show: false,
     backgroundColor: '#f3f7f7',
-    webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true }
+    webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true, devTools: !app.isPackaged }
   });
+  win.webContents.session.setPermissionRequestHandler((_webContents, _permission, callback) => callback(false));
+  win.webContents.session.setPermissionCheckHandler(() => false);
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   win.webContents.on('will-navigate', (event, target) => {
     try { if (path.resolve(fileURLToPath(target)) !== path.resolve(__dirname, 'index.html')) event.preventDefault(); }

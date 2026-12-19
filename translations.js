@@ -252,5 +252,6 @@ window.KINE_TRANSLATIONS = Object.freeze({
   "Cette action n’est pas autorisée pour le rôle praticien.": "هذا الإجراء غير مسموح به لدور المعالج.",
   "Cette action n’est pas autorisée pour le rôle accueil.": "هذا الإجراء غير مسموح به لدور الاستقبال.",
   "Le compte administrateur connecté ne peut pas être modifié ici.": "لا يمكن تعديل حساب المسؤول المسجل هنا.",
-  "Au moins un administrateur actif doit être conservé.": "يجب الإبقاء على مسؤول واحد نشط على الأقل."
+  "Au moins un administrateur actif doit être conservé.": "يجب الإبقاء على مسؤول واحد نشط على الأقل.",
+  "Trop de tentatives de connexion. Réessayez dans quelques minutes.": "تم تجاوز عدد محاولات تسجيل الدخول. أعد المحاولة بعد بضع دقائق."
 });

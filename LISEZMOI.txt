@@ -1,9 +1,9 @@
-KINE-CLINIC 2.1.5 — INSTALLATEUR WINDOWS
+KINE-CLINIC 2.1.6 — INSTALLATEUR WINDOWS
 
 Le programme d’installation pèse environ 100 Mo et demande environ 320 Mo d’espace disque après installation. Cette taille comprend le moteur Chromium d’Electron, nécessaire au fonctionnement local de l’application. Les langues inutiles du moteur Electron ont été retirées pour alléger le package. L’interface propose le français et l’arabe ; le choix de langue est mémorisé sur cet ordinateur et l’arabe active la mise en page de droite à gauche.
 
 INSTALLATION
-1. Double-cliquez sur KINE-CLINIC-2.1.5-Windows-x64-Setup.exe.
+1. Double-cliquez sur KINE-CLINIC-2.1.6-Windows-x64-Setup.exe.
 2. Si Windows affiche un avertissement d’éditeur inconnu, vérifiez que le fichier provient de la livraison KINE-CLINIC attendue, puis choisissez « Informations complémentaires » et « Exécuter quand même ».
 3. Choisissez le dossier d’installation, puis terminez l’assistant.
 4. Lancez KINE-CLINIC depuis le raccourci du Bureau ou le menu Démarrer.

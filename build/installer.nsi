@@ -4,8 +4,7 @@ RequestExecutionLevel user
 !include "MUI2.nsh"
 
 !ifndef APP_VERSION
-!define APP_NAME "KINE-CLINIC"
-!define APP_VERSION "2.1.1"
+!error "APP_VERSION requis"
 !endif
 !ifndef APP_NAME
 !define APP_NAME "KINE-CLINIC"

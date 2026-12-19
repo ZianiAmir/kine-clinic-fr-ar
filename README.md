@@ -1,6 +1,6 @@
 # KINE-CLINIC
 
-**Version 2.1.4 — français / العربية**
+**Version 2.1.6 — français / العربية**
 
 Application de gestion de cabinet de kinésithérapie pour Windows, construite avec Electron et SQLite. L’interface permet de choisir le français ou l’arabe ; l’arabe active une disposition de droite à gauche (RTL). Le choix est conservé sur l’ordinateur.
 
@@ -26,7 +26,7 @@ npm test
 npm run dist
 ```
 
-`npm run dist` produit `dist/KINE-CLINIC-2.1.4-Windows-x64-Setup.exe`. Les tests de restauration et d’intégration utilisent des profils SQLite temporaires et des données fictives.
+`npm run dist` produit `dist/KINE-CLINIC-2.1.6-Windows-x64-Setup.exe`. Les tests de restauration et d’intégration utilisent des profils SQLite temporaires et des données fictives.
 
 ## Contenu de la livraison
 
