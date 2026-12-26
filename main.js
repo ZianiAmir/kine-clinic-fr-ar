@@ -7,17 +7,28 @@ const crypto = require('node:crypto');
 const { fileURLToPath } = require('node:url');
 const { DatabaseSync } = require('node:sqlite');
 const { restoreDatabaseFile } = require('./database-restore');
+const { encryptFile, decryptFile, isEncryptedBackup, MIN_PASSWORD_LENGTH } = require('./backup-crypto');
+const { createLicenseManager } = require('./license');
+const { PUBLIC_KEY_PEM } = require('./license-public-key');
 
 let db;
 let win;
 let session = null;
+let pendingRestoreFile = null;
+let licensing;
 const SESSION_IDLE_MS = 15 * 60 * 1000;
 const LOGIN_WINDOW_MS = 5 * 60 * 1000;
 const LOGIN_LOCK_MS = 5 * 60 * 1000;
 const LOGIN_ATTEMPT_LIMIT = 5;
 const MAX_LOGIN_TRACKED = 1000;
 const loginAttempts = new Map();
+const PATIENT_SEX = new Set(['', 'M', 'F']);
+const PATIENT_STATUS = new Set(['active', 'archived']);
+const APPOINTMENT_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/;
 const ALLOWED_APPOINTMENT_STATUS = new Set(['planned', 'confirmed', 'completed', 'cancelled', 'absent']);
+// Commandes qui modifient les données : bloquées en lecture seule (démo terminée, licence expirée).
+// La consultation, l'impression, la restauration et la sauvegarde ne sont JAMAIS bloquées.
+const WRITE_COMMANDS = new Set(['accounts.save', 'clinic.save', 'practitioners.add', 'patients.save', 'records.save', 'courses.save', 'appointments.save', 'sessions.save', 'invoices.save', 'invoices.cancel', 'payments.add']);
 const PAYMENT_METHODS = new Set(['Espèces', 'Carte', 'Virement', 'Chèque', 'Autre']);
 const now = () => new Date().toISOString();
 const today = () => {
@@ -46,9 +57,15 @@ function admin() {
   logged();
   if (session.role !== 'admin') throw new Error('Autorisation administrateur requise.');
 }
-function audit(type, id, action) {
+function audit(type, id, action, userId = session?.id || null) {
   db.prepare('INSERT INTO activity_log(user_id,entity_type,entity_id,action,created_at) VALUES(?,?,?,?,?)')
-    .run(session?.id || null, type, String(id || ''), action, now());
+    .run(userId, type, String(id ?? '').slice(0, 120), action, now());
+}
+// Prochain numéro d'une séquence annuelle (P-2026-0001, F-2026-0001) : le plus grand suffixe + 1,
+// pour qu'un trou dans la séquence ne provoque jamais de doublon.
+function nextNumber(table, prefix) {
+  const row = one(`SELECT COALESCE(MAX(CAST(substr(number, ?) AS INTEGER)), 0) AS n FROM ${table} WHERE number LIKE ?`, prefix.length + 1, `${prefix}%`);
+  return row.n + 1;
 }
 function transaction(work) {
   db.exec('BEGIN IMMEDIATE');
@@ -103,12 +120,20 @@ function openDatabase() {
     CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY,value TEXT);
   `);
   ensureColumn('users', 'practitioner_id', 'INTEGER');
+  ensureColumn('users', 'display_name', 'TEXT');
+  ensureColumn('invoices', 'cancelled_at', 'TEXT');
+  ensureColumn('invoices', 'cancel_reason', 'TEXT');
   ensureColumn('appointments', 'practitioner_id', 'INTEGER REFERENCES practitioners(id)');
   ensureColumn('appointments', 'course_id', 'INTEGER REFERENCES treatment_courses(id)');
   ensureColumn('sessions', 'appointment_id', 'INTEGER REFERENCES appointments(id)');
   ensureColumn('sessions', 'course_id', 'INTEGER REFERENCES treatment_courses(id)');
   db.exec('CREATE INDEX IF NOT EXISTS idx_appointments_start ON appointments(start_at,status); CREATE INDEX IF NOT EXISTS idx_sessions_patient_date ON sessions(patient_id,session_date); CREATE INDEX IF NOT EXISTS idx_courses_patient_status ON treatment_courses(patient_id,status); CREATE INDEX IF NOT EXISTS idx_payments_date ON payments(payment_date);');
   migrateLegacy();
+  // Journal en lecture seule : aucune ligne ne peut être modifiée ni supprimée depuis l'application.
+  db.exec(`
+    CREATE TRIGGER IF NOT EXISTS activity_log_no_update BEFORE UPDATE ON activity_log BEGIN SELECT RAISE(ABORT, 'Journal en lecture seule'); END;
+    CREATE TRIGGER IF NOT EXISTS activity_log_no_delete BEFORE DELETE ON activity_log BEGIN SELECT RAISE(ABORT, 'Journal en lecture seule'); END;
+  `);
   db.exec("UPDATE users SET role=CASE WHEN role='admin' THEN 'admin' WHEN role IN ('practitioner','praticien') THEN 'practitioner' ELSE 'reception' END WHERE role NOT IN ('admin','practitioner','reception');");
   if (!one('SELECT 1 FROM clinic WHERE id=1')) db.prepare('INSERT INTO clinic(id,name,updated_at) VALUES(1,?,?)').run('KINE-CLINIC', now());
   if (!one('SELECT 1 FROM practitioners WHERE active=1')) db.prepare('INSERT INTO practitioners(name) VALUES(?)').run('Praticien principal');
@@ -160,19 +185,34 @@ function migrateLegacy() {
 
 function savePatient(input) {
   logged();
-  const firstName = String(input.first_name || '').trim();
-  const lastName = String(input.last_name || '').trim();
+  const text = (value, max) => String(value ?? '').trim().slice(0, max);
+  const firstName = text(input.first_name, 100);
+  const lastName = text(input.last_name, 100);
   if (!firstName || !lastName) throw new Error('Le prénom et le nom sont obligatoires.');
-  const values = [firstName, lastName, String(input.arabic_name || '').trim(), input.birth_date || '', input.sex || '', input.phone || '', input.address || '', input.emergency_name || '', input.emergency_phone || '', input.prescriber || '', input.profession || '', input.payer || '', input.status || 'active', input.notes || '', now()];
-  if (input.id) {
-    const patientId = id(input.id, 'Patient');
+  const patientId = input.id ? id(input.id, 'Patient') : null;
+  const existing = patientId ? one('SELECT * FROM patients WHERE id=?', patientId) : null;
+  if (patientId && !existing) throw new Error('Patient introuvable.');
+  // Un champ absent de la requête (le formulaire n'affiche ni sexe, ni statut, ni payeur) conserve sa valeur actuelle.
+  const keep = (key, fallback = '') => (input[key] === undefined ? (existing?.[key] ?? fallback) : input[key]);
+  let birthDate = String(keep('birth_date')).trim();
+  if (input.birth_date !== undefined && birthDate) {
+    birthDate = dateOnly(birthDate, 'Date de naissance');
+    if (birthDate > today()) throw new Error('La date de naissance ne peut pas être dans le futur.');
+  }
+  const sex = String(keep('sex'));
+  if (input.sex !== undefined && !PATIENT_SEX.has(sex)) throw new Error('Sexe invalide.');
+  const status = String(keep('status', 'active'));
+  if (input.status !== undefined && !PATIENT_STATUS.has(status)) throw new Error('Statut du dossier invalide.');
+  const values = [firstName, lastName, text(keep('arabic_name'), 100), birthDate, sex, text(keep('phone'), 40), text(keep('address'), 500), text(keep('emergency_name'), 100), text(keep('emergency_phone'), 40), text(keep('prescriber'), 120), text(keep('profession'), 100), text(keep('payer'), 120), status, String(keep('notes')).slice(0, 4000), now()];
+  if (patientId) {
     db.prepare('UPDATE patients SET first_name=?,last_name=?,arabic_name=?,birth_date=?,sex=?,phone=?,address=?,emergency_name=?,emergency_phone=?,prescriber=?,profession=?,payer=?,status=?,notes=?,updated_at=? WHERE id=?').run(...values, patientId);
     audit('patient', patientId, 'update');
     return patientId;
   }
   return transaction(() => {
+    licensing.assertCanAddPatient(one('SELECT COUNT(*) AS n FROM patients').n);
     const year = new Date().getFullYear();
-    const next = one('SELECT COUNT(*) AS n FROM patients WHERE number LIKE ?', `P-${year}-%`).n + 1;
+    const next = nextNumber('patients', `P-${year}-`);
     const result = db.prepare('INSERT INTO patients(number,first_name,last_name,arabic_name,birth_date,sex,phone,address,emergency_name,emergency_phone,prescriber,profession,payer,status,notes,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)').run(`P-${year}-${String(next).padStart(4, '0')}`, ...values.slice(0, 14), values[14], values[14]);
     audit('patient', result.lastInsertRowid, 'create');
     return result.lastInsertRowid;
@@ -203,11 +243,12 @@ function saveCourse(input) {
   const status = input.status === 'closed' ? 'closed' : 'active';
   if (input.id) {
     const courseId = id(input.id, 'Cure');
-    db.prepare('UPDATE treatment_courses SET title=?,started_at=?,planned_sessions=?,status=?,notes=?,updated_at=? WHERE id=? AND patient_id=?').run(title, startedAt, plannedSessions, status, input.notes || '', now(), courseId, patientId);
+    const updated = db.prepare('UPDATE treatment_courses SET title=?,started_at=?,planned_sessions=?,status=?,notes=?,updated_at=? WHERE id=? AND patient_id=?').run(title, startedAt, plannedSessions, status, String(input.notes || '').slice(0, 2000), now(), courseId, patientId);
+    if (!updated.changes) throw new Error('Cure introuvable.');
     audit('course', courseId, 'update');
     return courseId;
   }
-  const result = db.prepare('INSERT INTO treatment_courses(patient_id,title,started_at,planned_sessions,status,notes,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?)').run(patientId, title, startedAt, plannedSessions, status, input.notes || '', now(), now());
+  const result = db.prepare('INSERT INTO treatment_courses(patient_id,title,started_at,planned_sessions,status,notes,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?)').run(patientId, title, startedAt, plannedSessions, status, String(input.notes || '').slice(0, 2000), now(), now());
   audit('course', result.lastInsertRowid, 'create');
   return result.lastInsertRowid;
 }
@@ -217,7 +258,8 @@ function saveAppointment(input) {
   if (!one('SELECT id FROM patients WHERE id=?', patientId)) throw new Error('Patient introuvable.');
   const start = String(input.start_at || '');
   const end = String(input.end_at || '');
-  if (Number.isNaN(Date.parse(start)) || Number.isNaN(Date.parse(end)) || end <= start) throw new Error('Vérifiez l’heure de début et l’heure de fin.');
+  if (!APPOINTMENT_TIME.test(start) || !APPOINTMENT_TIME.test(end) || Number.isNaN(Date.parse(start)) || Number.isNaN(Date.parse(end)) || end <= start) throw new Error('Vérifiez l’heure de début et l’heure de fin.');
+  if (input.id && !one('SELECT id FROM appointments WHERE id=?', id(input.id, 'Rendez-vous'))) throw new Error('Rendez-vous introuvable.');
   const practitionerId = input.practitioner_id ? id(input.practitioner_id, 'Praticien') : null;
   if (practitionerId && !one('SELECT id FROM practitioners WHERE id=? AND active=1', practitionerId)) throw new Error('Praticien indisponible.');
   const courseId = input.course_id ? id(input.course_id, 'Cure') : null;
@@ -278,7 +320,7 @@ function saveInvoice(input) {
   if (discount > totalAmount) throw new Error('La remise ne peut pas dépasser le montant de la facture.');
   return transaction(() => {
     const year = issuedAt.slice(0, 4);
-    const seq = one('SELECT COUNT(*) AS n FROM invoices WHERE number LIKE ?', `F-${year}-%`).n + 1;
+    const seq = nextNumber('invoices', `F-${year}-`);
     const number = `F-${year}-${String(seq).padStart(4, '0')}`;
     const subtotal = totalAmount;
     const total = subtotal - discount;
@@ -298,6 +340,7 @@ function addPayment(input) {
   return transaction(() => {
     const invoice = one('SELECT * FROM invoices WHERE id=?', invoiceId);
     if (!invoice) throw new Error('Facture introuvable.');
+    if (invoice.status === 'cancelled') throw new Error('Facture annulée : paiement impossible.');
     const outstanding = Math.max(0, invoice.total - invoice.paid);
     if (paymentAmount > outstanding) throw new Error(`Le paiement dépasse le solde dû de ${outstanding} DA.`);
     const paymentId = db.prepare('INSERT INTO payments(invoice_id,amount,payment_date,method,reference) VALUES(?,?,?,?,?)').run(invoiceId, paymentAmount, paymentDate, method, String(input.reference || '').slice(0, 100)).lastInsertRowid;
@@ -308,8 +351,36 @@ function addPayment(input) {
   });
 }
 
+function cancelInvoice(input) {
+  admin();
+  const invoiceId = id(input.id, 'Facture');
+  const reason = String(input.reason || '').trim().slice(0, 300);
+  if (reason.length < 3) throw new Error('Indiquez le motif de l’annulation.');
+  return transaction(() => {
+    const invoice = one('SELECT * FROM invoices WHERE id=?', invoiceId);
+    if (!invoice) throw new Error('Facture introuvable.');
+    if (invoice.status === 'cancelled') throw new Error('Cette facture est déjà annulée.');
+    if (invoice.paid > 0) throw new Error('Une facture avec des paiements ne peut pas être annulée.');
+    db.prepare("UPDATE invoices SET status='cancelled',cancelled_at=?,cancel_reason=?,updated_at=? WHERE id=?").run(now(), reason, now(), invoiceId);
+    audit('invoice', invoiceId, 'cancel');
+    return true;
+  });
+}
+function invoiceDetails(value) {
+  admin();
+  const invoiceId = id(value, 'Facture');
+  const invoice = one('SELECT * FROM invoices WHERE id=?', invoiceId);
+  if (!invoice) throw new Error('Facture introuvable.');
+  return {
+    invoice,
+    lines: all('SELECT description,quantity,unit_price,total FROM invoice_lines WHERE invoice_id=? ORDER BY id', invoiceId),
+    payments: all('SELECT amount,payment_date,method,reference FROM payments WHERE invoice_id=? ORDER BY payment_date,id', invoiceId),
+    patient: one('SELECT number,first_name,last_name,phone,address FROM patients WHERE id=?', invoice.patient_id) || {},
+    clinic: one('SELECT name,practitioner,address,phone,email,nif,nis,rc,footer FROM clinic WHERE id=1') || {}
+  };
+}
 function listPractitioners() { logged(); return all('SELECT id,name FROM practitioners WHERE active=1 ORDER BY name'); }
-function listAccounts() { admin(); return all('SELECT u.id,u.username,u.role,u.active,u.practitioner_id,p.name AS practitioner,u.created_at,u.updated_at FROM users u LEFT JOIN practitioners p ON p.id=u.practitioner_id ORDER BY u.role,u.username'); }
+function listAccounts() { admin(); return all('SELECT u.id,u.username,u.role,u.active,u.practitioner_id,COALESCE(u.display_name,p.name) AS practitioner,u.created_at,u.updated_at FROM users u LEFT JOIN practitioners p ON p.id=u.practitioner_id ORDER BY u.role,u.username'); }
 function saveAccount(input) {
   admin();
   const username=String(input.username||'').trim();
@@ -331,8 +402,8 @@ function saveAccount(input) {
       let practitionerId=current.practitioner_id;
       if (role==='practitioner') { if (practitionerId) db.prepare('UPDATE practitioners SET name=?,active=1 WHERE id=?').run(practitionerName,practitionerId); else practitionerId=db.prepare('INSERT INTO practitioners(name) VALUES(?)').run(practitionerName).lastInsertRowid; }
       else { if (practitionerId) db.prepare('UPDATE practitioners SET active=0 WHERE id=?').run(practitionerId); practitionerId=null; }
-      if (password) { const salt=crypto.randomBytes(16).toString('hex'); db.prepare('UPDATE users SET username=?,role=?,active=?,practitioner_id=?,password_salt=?,password_hash=?,updated_at=? WHERE id=?').run(username,role,active,practitionerId,salt,hash(password,salt),now(),accountId); }
-      else db.prepare('UPDATE users SET username=?,role=?,active=?,practitioner_id=?,updated_at=? WHERE id=?').run(username,role,active,practitionerId,now(),accountId);
+      if (password) { const salt=crypto.randomBytes(16).toString('hex'); db.prepare('UPDATE users SET username=?,role=?,active=?,practitioner_id=?,display_name=?,password_salt=?,password_hash=?,updated_at=? WHERE id=?').run(username,role,active,practitionerId,practitionerName,salt,hash(password,salt),now(),accountId); }
+      else db.prepare('UPDATE users SET username=?,role=?,active=?,practitioner_id=?,display_name=?,updated_at=? WHERE id=?').run(username,role,active,practitionerId,practitionerName,now(),accountId);
       audit('user',accountId,'update'); return accountId;
     });
   }
@@ -340,7 +411,7 @@ function saveAccount(input) {
   if (one('SELECT id FROM users WHERE username=?',username)) throw new Error('Ce nom d’utilisateur est déjà utilisé.');
   return transaction(()=>{
     let practitionerId=null; if (role==='practitioner') practitionerId=db.prepare('INSERT INTO practitioners(name) VALUES(?)').run(practitionerName).lastInsertRowid;
-    const salt=crypto.randomBytes(16).toString('hex'); const result=db.prepare('INSERT INTO users(username,password_salt,password_hash,role,active,practitioner_id,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?)').run(username,salt,hash(password,salt),role,active,practitionerId,now(),now());
+    const salt=crypto.randomBytes(16).toString('hex'); const result=db.prepare('INSERT INTO users(username,password_salt,password_hash,role,active,practitioner_id,display_name,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?)').run(username,salt,hash(password,salt),role,active,practitionerId,practitionerName,now(),now());
     audit('user',result.lastInsertRowid,'create'); return result.lastInsertRowid;
   });
 }
@@ -350,6 +421,7 @@ function patientDetails(value) {
   const patientId = id(value, 'Patient');
   const patient = one('SELECT * FROM patients WHERE id=?', patientId);
   if (!patient) throw new Error('Patient introuvable.');
+  try { audit('patient', patientId, 'view'); } catch { /* la consultation ne doit jamais échouer à cause du journal */ }
   return {
     patient,
     record: one('SELECT * FROM records WHERE patient_id=?', patientId) || {},
@@ -382,7 +454,7 @@ function listSessions() {
 }
 function listInvoices() {
   logged();
-  return all(`SELECT i.*,p.first_name||' '||p.last_name AS patient,MAX(i.total-i.paid,0) AS balance FROM invoices i JOIN patients p ON p.id=i.patient_id ORDER BY i.issued_at DESC,i.id DESC LIMIT 500`);
+  return all(`SELECT i.*,p.first_name||' '||p.last_name AS patient,CASE WHEN i.status='cancelled' THEN 0 ELSE MAX(i.total-i.paid,0) END AS balance FROM invoices i JOIN patients p ON p.id=i.patient_id ORDER BY i.issued_at DESC,i.id DESC LIMIT 500`);
 }
 function dashboard() {
   logged();
@@ -432,44 +504,82 @@ async function automaticBackup() {
     console.error('Sauvegarde automatique non terminée:', error.message);
   }
 }
-async function exportBackup() {
+async function exportBackup(input = {}) {
   admin();
-  const choice = await dialog.showSaveDialog(win, { defaultPath: `kine-clinic-${today()}.db`, filters: [{ name: 'Sauvegarde KINE-CLINIC', extensions: ['db'] }] });
+  const password = String(input.password || '');
+  if (password.length < MIN_PASSWORD_LENGTH) throw new Error(`Choisissez un mot de passe de sauvegarde d’au moins ${MIN_PASSWORD_LENGTH} caractères.`);
+  const choice = await dialog.showSaveDialog(win, { defaultPath: `kine-clinic-${today()}.kcbak`, filters: [{ name: 'Sauvegarde chiffrée KINE-CLINIC', extensions: ['kcbak'] }] });
   if (choice.canceled || !choice.filePath) return false;
-  await makeBackup(choice.filePath);
-  audit('backup', choice.filePath, 'export');
+  const temp = path.join(app.getPath('userData'), `export-${crypto.randomUUID()}.tmp`);
+  try {
+    await makeBackup(temp);
+    await encryptFile(temp, choice.filePath, password);
+  } finally { fs.rmSync(temp, { force: true }); }
+  audit('backup', path.basename(choice.filePath), 'export');
   return true;
 }
 function validateBackup(filePath) {
-  const check = new DatabaseSync(filePath);
+  const invalid = () => new Error('Cette sauvegarde est endommagée ou ne correspond pas à KINE-CLINIC.');
+  let check;
+  try { check = new DatabaseSync(filePath, { readOnly: true }); } catch { throw invalid(); }
   try {
     const integrity = check.prepare('PRAGMA integrity_check').get();
     const required = ['users', 'patients', 'appointments', 'invoices', 'payments'];
     const tables = new Set(check.prepare("SELECT name FROM sqlite_master WHERE type='table'").all().map(row => row.name));
-    if (integrity?.integrity_check !== 'ok' || required.some(name => !tables.has(name))) throw new Error('Cette sauvegarde est endommagée ou ne correspond pas à KINE-CLINIC.');
+    if (integrity?.integrity_check !== 'ok' || required.some(name => !tables.has(name))) throw invalid();
     return true;
-  } finally { check.close(); }
+  } catch { throw invalid(); }
+  finally { check.close(); }
 }
-async function restoreBackup() {
+async function chooseRestoreFile() {
   admin();
-  const choice = await dialog.showOpenDialog(win, { properties: ['openFile'], filters: [{ name: 'Sauvegarde KINE-CLINIC', extensions: ['db'] }] });
-  if (choice.canceled || !choice.filePaths?.[0]) return false;
-  const source = path.resolve(choice.filePaths[0]);
-  validateBackup(source);
+  pendingRestoreFile = null;
+  const choice = await dialog.showOpenDialog(win, { properties: ['openFile'], filters: [{ name: 'Sauvegarde KINE-CLINIC', extensions: ['kcbak', 'db'] }] });
+  if (choice.canceled || !choice.filePaths?.[0]) return null;
+  pendingRestoreFile = path.resolve(choice.filePaths[0]);
+  return { name: path.basename(pendingRestoreFile), encrypted: isEncryptedBackup(pendingRestoreFile) };
+}
+async function restoreBackup(input = {}) {
+  admin();
+  if (!pendingRestoreFile) throw new Error('Choisissez d’abord un fichier de sauvegarde.');
+  const picked = pendingRestoreFile;
+  const adminName = session.username;
   const dataDir = app.getPath('userData');
   const live = path.join(dataDir, 'clinique.db');
-  await restoreDatabaseFile({
-    source,
-    live,
-    dataDir,
-    makeBackup,
-    validateBackup,
-    closeDatabase: () => db.close(),
-    openDatabase,
-    onCleanupError: error => console.warn('Ancienne base conservée après restauration:', error.message)
-  });
+  let temp = null;
+  try {
+    let source = picked;
+    if (isEncryptedBackup(picked)) {
+      temp = path.join(dataDir, `restore-source-${crypto.randomUUID()}.tmp`);
+      await decryptFile(picked, temp, String(input.password || ''));
+      source = temp;
+    }
+    validateBackup(source);
+    await restoreDatabaseFile({
+      source,
+      live,
+      dataDir,
+      makeBackup,
+      validateBackup,
+      closeDatabase: () => db.close(),
+      openDatabase,
+      onCleanupError: error => console.warn('Ancienne base conservée après restauration:', error.message)
+    });
+  } finally { if (temp) fs.rmSync(temp, { force: true }); }
+  pendingRestoreFile = null;
   session = null;
+  audit('backup', `${path.basename(picked)} (par ${adminName})`, 'restore', null);
   return true;
+}
+async function importLicense() {
+  admin();
+  const choice = await dialog.showOpenDialog(win, { properties: ['openFile'], filters: [{ name: 'Licence KINE-CLINIC', extensions: ['kclic'] }] });
+  if (choice.canceled || !choice.filePaths?.[0]) return null;
+  const file = path.resolve(choice.filePaths[0]);
+  if (fs.statSync(file).size > 20 * 1024) throw new Error('Fichier de licence illisible.');
+  const status = licensing.importLicense(fs.readFileSync(file, 'utf8'));
+  audit('license', status.licenseId, 'import');
+  return status;
 }
 const api = {
   'auth.state': () => { if (session) logged(); return { first: !one('SELECT 1 FROM users'), session: session ? { id: session.id, username: session.username, role: session.role } : null }; },
@@ -482,6 +592,7 @@ const api = {
     const salt = crypto.randomBytes(16).toString('hex');
     const result = db.prepare('INSERT INTO users(username,password_salt,password_hash,role,created_at,updated_at) VALUES(?,?,?,?,?,?)').run(username, salt, hash(password, salt), 'admin', now(), now());
     session = { id: result.lastInsertRowid, username, role: 'admin', lastActivity: Date.now() };
+    audit('user', session.id, 'create_admin');
     return { id: session.id, username, role: 'admin' };
   },
   'auth.login': input => {
@@ -512,15 +623,18 @@ const api = {
         const oldestKey = [...loginAttempts.keys()].find(key => key !== attemptKey);
         if (oldestKey !== undefined) loginAttempts.delete(oldestKey);
       }
+      audit('auth', username, 'login_failed', user?.id ?? null);
       if (state.lockUntil > attemptNow) throw new Error('Trop de tentatives de connexion. Réessayez dans quelques minutes.');
       throw new Error('Identifiants incorrects.');
     }
     loginAttempts.delete(attemptKey);
     const role=['admin','practitioner','reception'].includes(user.role) ? user.role : 'reception';
     session = { id: user.id, username: user.username, role, lastActivity: Date.now() };
+    pendingRestoreFile = null;
+    audit('auth', user.id, 'login');
     return { id: session.id, username: session.username, role: session.role };
   },
-  'auth.logout': () => { logged(); session = null; return true; },
+  'auth.logout': () => { logged(); audit('auth', session.id, 'logout'); session = null; pendingRestoreFile = null; return true; },
   'dashboard': () => { const data=dashboard(); if (session.role!=='admin') { delete data.invoices; delete data.paid; delete data.balanceDue; delete data.backup; } return data; },
   'accounts.list': listAccounts,
   'accounts.save': saveAccount,
@@ -552,16 +666,21 @@ const api = {
   'sessions.save': saveSession,
   'invoices.list': listInvoices,
   'invoices.save': saveInvoice,
+  'invoices.cancel': cancelInvoice,
+  'invoices.get': invoiceDetails,
   'payments.add': addPayment,
   'reports': () => {
     admin();
     return {
       months: all("SELECT substr(payment_date,1,7) AS month,SUM(amount) AS amount FROM payments GROUP BY substr(payment_date,1,7) ORDER BY month DESC LIMIT 12"),
-      log: all('SELECT * FROM activity_log ORDER BY created_at DESC LIMIT 100')
+      log: all('SELECT l.*,u.username FROM activity_log l LEFT JOIN users u ON u.id=l.user_id ORDER BY l.id DESC LIMIT 500')
     };
   },
   'backup.export': exportBackup,
-  'backup.restore': restoreBackup
+  'backup.choose': chooseRestoreFile,
+  'backup.restore': restoreBackup,
+  'license.status': () => { logged(); return licensing.status(); },
+  'license.import': importLicense
 };
 
 function trustedMainFrame(event) {
@@ -570,8 +689,16 @@ function trustedMainFrame(event) {
   catch { return false; }
 }
 
-app.whenReady().then(async () => {
+const singleInstance = app.requestSingleInstanceLock();
+if (!singleInstance) app.quit();
+app.on('second-instance', () => { if (win && !win.isDestroyed()) { if (win.isMinimized()) win.restore(); win.focus(); } });
+if (singleInstance) app.whenReady().then(async () => {
   openDatabase();
+  const setting = key => { try { return one('SELECT value FROM settings WHERE key=?', key)?.value ?? null; } catch { return null; } };
+  const saveSetting = (key, value) => db.prepare('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').run(key, value);
+  for (const name of fs.readdirSync(app.getPath('userData'))) if (/^(export|restore-source)-.*\.tmp$/.test(name)) fs.rmSync(path.join(app.getPath('userData'), name), { force: true });
+  licensing = createLicenseManager({ dataDir: app.getPath('userData'), publicKeyPem: PUBLIC_KEY_PEM, readSetting: setting, writeSetting: saveSetting });
+  licensing.status();
   await automaticBackup();
   win = new BrowserWindow({
     width: 1440, height: 920, minWidth: 850, minHeight: 620, show: false,
@@ -591,10 +718,11 @@ app.whenReady().then(async () => {
       if (!Object.hasOwn(api, command)) throw new Error('Commande inconnue.');
       const role=session?.role;
       const common=new Set(['auth.state','auth.create','auth.login','auth.logout']);
-      const adminOnly=new Set(['clinic.get','clinic.save','practitioners.add','accounts.list','accounts.save','reports','backup.export','backup.restore']);
-      const practitioner=new Set(['dashboard','practitioners.list','patients.list','patients.search','patients.get','patients.save','records.save','courses.save','appointments.list','appointments.save','sessions.list','sessions.save']);
-      const reception=new Set(['dashboard','practitioners.list','patients.list','patients.search','patients.get','patients.save','appointments.list','appointments.save']);
+      const adminOnly=new Set(['clinic.get','clinic.save','practitioners.add','accounts.list','accounts.save','reports','backup.export','backup.choose','backup.restore','license.import','invoices.cancel','invoices.get']);
+      const practitioner=new Set(['license.status','dashboard','practitioners.list','patients.list','patients.search','patients.get','patients.save','records.save','courses.save','appointments.list','appointments.save','sessions.list','sessions.save']);
+      const reception=new Set(['license.status','dashboard','practitioners.list','patients.list','patients.search','patients.get','patients.save','appointments.list','appointments.save']);
       if (!common.has(command)) { logged(); if (role==='admin') {} else if (adminOnly.has(command)) throw new Error('Autorisation administrateur requise.'); else if (role==='practitioner' && !practitioner.has(command)) throw new Error('Cette action n’est pas autorisée pour le rôle praticien.'); else if (role==='reception' && !reception.has(command)) throw new Error('Cette action n’est pas autorisée pour le rôle accueil.'); else if (!['admin','practitioner','reception'].includes(role)) throw new Error('Rôle de compte invalide.'); }
+      if (WRITE_COMMANDS.has(command)) licensing.assertCanWrite();
       const result=await api[command](payload || {});
       if (command==='patients.get' && role==='reception' && result) { const patient={...result.patient}; delete patient.notes; delete patient.payer; return { ok:true, data:{ patient, record:{}, courses:[], sessions:[], appointments:result.appointments.map(({notes,...a})=>a), invoices:[] } }; }
       if (command==='patients.get' && role==='practitioner' && result) result.invoices=[];

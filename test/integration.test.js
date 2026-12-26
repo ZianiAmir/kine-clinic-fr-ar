@@ -204,6 +204,17 @@ test('intégration Electron : dossiers, agenda, séances, paiements et sauvegard
   await until(() => client.evaluate(`document.querySelector('#content h1')?.textContent === 'المرضى' && document.querySelector('#patientSearch')?.placeholder === 'الاسم أو الهاتف أو رقم الملف'`));
   await client.evaluate(`document.querySelector('[data-language="fr"]').click()`);
   await until(() => client.evaluate(`document.documentElement.lang === 'fr' && document.documentElement.dir === 'ltr' && document.querySelector('[data-nav="patients"]')?.textContent.includes('Patients')`));
+  await client.evaluate(`document.querySelector('[data-language="en"]').click()`);
+  await until(() => client.evaluate(`document.documentElement.lang === 'en' && document.documentElement.dir === 'ltr' && document.querySelector('[data-nav="agenda"]')?.textContent.includes('Schedule')`));
+  assert.equal(await client.evaluate(`localStorage.getItem('kine-clinic-language')`), 'en', 'le choix anglais doit être mémorisé');
+  await client.evaluate(`document.querySelector('[data-nav="patients"]').click()`);
+  await until(() => client.evaluate(`document.querySelector('#content h1')?.textContent === 'Patients' && document.querySelector('#patientSearch')?.placeholder === 'Name, phone number, or record number'`));
+  assert.equal(await client.evaluate(`localizeMessage('Identifiants incorrects.')`), 'Incorrect credentials.', 'les messages d’erreur doivent être traduits en anglais');
+  assert.equal(await client.evaluate(`localizeMessage('Montant invalide.')`), 'Invalid amount.', 'les erreurs de validation paramétrées doivent être traduites');
+  assert.equal(await client.evaluate(`localizeMessage('Le paiement dépasse le solde dû de 1000 DA.')`), 'The payment exceeds the outstanding balance of 1000 DZD.', 'les montants dynamiques doivent garder leur valeur et leur devise');
+  assert.equal(await client.evaluate(`localizeMessage('Version de démonstration limitée à 20 patients. Importez une licence pour en ajouter.')`), 'The demo version is limited to 20 patients. Import a license to add more.');
+  await client.evaluate(`document.querySelector('[data-language="fr"]').click()`);
+  await until(() => client.evaluate(`document.documentElement.lang === 'fr' && document.querySelector('[data-nav="patients"]')?.textContent.includes('Patients')`));
   await client.evaluate(`(() => { S.view='agenda'; return render() })()`);
   await until(() => client.evaluate(`document.querySelector('#content h1')?.textContent === 'Agenda'`));
   assert.equal(await client.evaluate(`Boolean(document.querySelector('[data-action="reminder"]'))`), false, 'aucune action de rappel externe ne doit figurer dans l’agenda');
@@ -298,4 +309,82 @@ test('intégration Electron : dossiers, agenda, séances, paiements et sauvegard
   const backupDb = new DatabaseSync(path.join(backupDir, backup));
   assert.equal(backupDb.prepare('PRAGMA integrity_check').get().integrity_check, 'ok');
   backupDb.close();
+
+  // Facturation : impression (détails), annulation et exclusion des soldes
+  const cancellable = await client.evaluate(`window.kineClinic.invoke('invoices.save', ${JSON.stringify({ patient_id: patientId, issued_at: date(0), description: 'Séance à annuler', amount: '3000', discount: '0' })})`);
+  assert.equal(cancellable.ok, true, cancellable.message);
+  const printable = await client.evaluate(`window.kineClinic.invoke('invoices.get', ${cancellable.data})`);
+  assert.equal(printable.ok, true, printable.message);
+  assert.equal(printable.data.lines.length, 1);
+  assert.equal(printable.data.patient.first_name, 'TestPatient');
+  const noReason = await client.evaluate(`window.kineClinic.invoke('invoices.cancel', ${JSON.stringify({ id: cancellable.data, reason: '' })})`);
+  assert.equal(noReason.ok, false, 'le motif d’annulation est obligatoire');
+  const withPayments = await client.evaluate(`window.kineClinic.invoke('invoices.cancel', ${JSON.stringify({ id: invoice.data, reason: 'Erreur de saisie' })})`);
+  assert.equal(withPayments.ok, false, 'une facture déjà réglée en partie ne peut pas être annulée');
+  const cancelled = await client.evaluate(`window.kineClinic.invoke('invoices.cancel', ${JSON.stringify({ id: cancellable.data, reason: 'Erreur de saisie' })})`);
+  assert.equal(cancelled.ok, true, cancelled.message);
+  const payCancelled = await client.evaluate(`window.kineClinic.invoke('payments.add', ${JSON.stringify({ invoice_id: cancellable.data, amount: '1000', payment_date: date(0), method: 'Espèces' })})`);
+  assert.equal(payCancelled.ok, false, 'une facture annulée n’accepte plus de paiement');
+  const afterCancel = await client.evaluate(`window.kineClinic.invoke('dashboard')`);
+  assert.equal(afterCancel.data.balanceDue, 3500, 'une facture annulée n’entre pas dans le solde dû');
+  const listAfter = await client.evaluate(`window.kineClinic.invoke('invoices.list')`);
+  assert.equal(listAfter.data.find(item => item.id === cancellable.data).balance, 0);
+
+  // Journal : connexions, consultations et annulations sont tracées, et le journal est en lecture seule
+  const journal = await client.evaluate(`window.kineClinic.invoke('reports')`);
+  const actions = new Set(journal.data.log.map(row => `${row.entity_type}:${row.action}`));
+  for (const expected of ['auth:login', 'auth:logout', 'auth:login_failed', 'patient:view', 'invoice:cancel', 'user:create_admin']) assert.ok(actions.has(expected), `le journal doit contenir ${expected}`);
+  const logDb = new DatabaseSync(path.join(profile, 'clinique.db'));
+  assert.throws(() => logDb.prepare("UPDATE activity_log SET action='x'").run(), /lecture seule/);
+  assert.throws(() => logDb.prepare('DELETE FROM activity_log').run(), /lecture seule/);
+  logDb.close();
+
+  // Licence : démonstration, limite de patients puis lecture seule
+  const demo = await client.evaluate(`window.kineClinic.invoke('license.status')`);
+  assert.equal(demo.data.mode, 'demo');
+  assert.equal(demo.data.maxPatients, 20);
+  assert.ok(demo.data.machineCode, 'le code machine est affiché');
+  let created = (await client.evaluate(`window.kineClinic.invoke('patients.list')`)).data.length;
+  while (created < 20) {
+    const added = await client.evaluate(`window.kineClinic.invoke('patients.save', ${JSON.stringify({ first_name: `Demo${created}`, last_name: 'Limite' })})`);
+    assert.equal(added.ok, true, added.message);
+    created++;
+  }
+  const overLimit = await client.evaluate(`window.kineClinic.invoke('patients.save', ${JSON.stringify({ first_name: 'Vingt-et-un', last_name: 'Limite' })})`);
+  assert.equal(overLimit.ok, false);
+  assert.match(overLimit.message, /limitée à 20 patients/);
+  const editExisting = await client.evaluate(`window.kineClinic.invoke('patients.save', ${JSON.stringify({ id: patientId, first_name: 'TestPatient', last_name: 'Fictif', phone: '0000000009' })})`);
+  assert.equal(editExisting.ok, true, 'la modification d’un dossier existant reste possible à la limite de la démonstration');
+
+  const expiredStart = new Date(Date.now() - 60 * 24 * 60 * 60 * 1000).toISOString();
+  fs.writeFileSync(path.join(profile, 'licence-state.json'), JSON.stringify({ demoStartedAt: expiredStart, lastRunAt: new Date().toISOString() }));
+  const stateDb = new DatabaseSync(path.join(profile, 'clinique.db'));
+  stateDb.prepare("INSERT INTO settings(key,value) VALUES('demo_started_at',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(expiredStart);
+  stateDb.close();
+  const readOnly = await client.evaluate(`window.kineClinic.invoke('license.status')`);
+  assert.equal(readOnly.data.mode, 'demo_expired');
+  assert.equal(readOnly.data.canWrite, false);
+  for (const [command, payload] of [['patients.save', { id: patientId, first_name: 'TestPatient', last_name: 'Fictif' }], ['invoices.save', { patient_id: patientId, amount: '1000' }], ['payments.add', { invoice_id: invoice.data, amount: '100' }], ['appointments.save', appointmentPayload], ['records.save', { patient_id: patientId }], ['clinic.save', { name: 'X' }]]) {
+    const blocked = await client.evaluate(`window.kineClinic.invoke(${JSON.stringify(command)}, ${JSON.stringify(payload)})`);
+    assert.equal(blocked.ok, false, `${command} doit être bloqué en lecture seule`);
+    assert.match(blocked.message, /démonstration terminée/);
+  }
+  for (const command of ['patients.list', 'patients.get', 'invoices.list', 'invoices.get', 'dashboard', 'reports', 'sessions.list']) {
+    const allowed = await client.evaluate(`window.kineClinic.invoke(${JSON.stringify(command)}, ${command.endsWith('.get') ? (command === 'patients.get' ? patientId : invoice.data) : 'undefined'})`);
+    assert.equal(allowed.ok, true, `${command} doit rester disponible en lecture seule : ${allowed.message}`);
+  }
+  await client.evaluate(`(()=>{S.session=${JSON.stringify(adminLogin.data)};S.view='dashboard';return render()})()`);
+  await until(() => client.evaluate(`Boolean(document.querySelector('.license-banner.danger'))`));
+  assert.match(await client.evaluate(`document.querySelector('.license-banner').textContent`), /Démonstration terminée/);
+  await client.evaluate(`document.querySelector('[data-nav="settings"]').click()`);
+  await until(() => client.evaluate(`Boolean(document.querySelector('#licenseCard #machineCode'))`));
+  assert.equal(await client.evaluate(`document.querySelector('[data-action="import-license"]') !== null`), true);
+  await client.evaluate(`window.print = () => { window.__printed = document.querySelector('#printArea').textContent; }; printInvoice(${invoice.data})`);
+  const printed = await until(() => client.evaluate(`window.__printed`));
+  assert.match(printed, /FACTURE/);
+  assert.match(printed, /VERSION DE DÉMONSTRATION/, 'la facture imprimée en démonstration porte le filigrane');
+  assert.match(printed, /Solde dû/);
+  await client.evaluate(`document.querySelector('[data-language="ar"]').click()`);
+  await until(() => client.evaluate(`document.querySelector('.license-banner')?.textContent.includes('انتهت النسخة التجريبية')`));
+  assert.equal(await client.evaluate(`window.kineClinic.invoke('backup.export', { password: 'trop-court' }).then(r => r.message)`), 'Choisissez un mot de passe de sauvegarde d’au moins 12 caractères.', 'l’export reste accessible en lecture seule et exige un mot de passe robuste');
 });

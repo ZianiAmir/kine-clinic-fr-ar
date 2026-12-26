@@ -33,6 +33,9 @@ ShowUninstDetails show
 !define MUI_FINISHPAGE_SHOWREADME_TEXT "Afficher les instructions"
 
 !insertmacro MUI_PAGE_WELCOME
+!ifdef LICENSE_FILE
+!insertmacro MUI_PAGE_LICENSE "${LICENSE_FILE}"
+!endif
 !insertmacro MUI_PAGE_DIRECTORY
 !insertmacro MUI_PAGE_INSTFILES
 !insertmacro MUI_PAGE_FINISH

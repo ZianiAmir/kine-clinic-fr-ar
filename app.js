@@ -3,26 +3,29 @@
 const $ = selector => document.querySelector(selector);
 const esc = value => String(value ?? '').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]));
 const translations = window.KINE_TRANSLATIONS || {};
-const locale = () => S.language === 'ar' ? 'ar-DZ' : 'fr-DZ';
+const englishTranslations = window.KINE_TRANSLATIONS_EN || {};
+const locale = () => S.language === 'ar' ? 'ar-DZ' : S.language === 'en' ? 'en-GB' : 'fr-DZ';
 function applyLanguageToUI(root = document) {
   const arabic = S.language === 'ar';
-  document.documentElement.lang = arabic ? 'ar' : 'fr';
+  const dictionary = arabic ? translations : S.language === 'en' ? englishTranslations : null;
+  document.documentElement.lang = arabic ? 'ar' : S.language === 'en' ? 'en' : 'fr';
   document.documentElement.dir = arabic ? 'rtl' : 'ltr';
-  document.title = arabic ? 'KINE-CLINIC — إدارة العيادة' : 'KINE-CLINIC — Gestion du cabinet';
+  document.title = arabic ? 'KINE-CLINIC — إدارة العيادة' : S.language === 'en' ? 'KINE-CLINIC — Practice management' : 'KINE-CLINIC — Gestion du cabinet';
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
   let node;
   while ((node = walker.nextNode())) {
     const text = node.nodeValue;
     const trimmed = text.trim();
     if (!trimmed) continue;
-    const translated = arabic ? translations[trimmed] : Object.keys(translations).find(key => translations[key] === trimmed);
+    const translated = dictionary?.[trimmed];
     if (translated) { node.nodeValue = text.replace(trimmed, translated); continue; }
-    if (arabic) {
+    if (dictionary) {
       let localized = text;
-      for (const [source, target] of Object.entries(translations)) {
+      for (const [source, target] of Object.entries(dictionary)) {
         if (source.endsWith(' ') || source.startsWith(' ')) localized = localized.replaceAll(source, target);
       }
-      localized = localized.replace(/(\d+\s+)dossier\(s\)/g, '$1ملف').replace(/(\d+\s+)rendez-vous/g, '$1موعد');
+      if (arabic) localized = localized.replace(/(\d+\s+)dossier\(s\)/g, '$1ملف').replace(/(\d+\s+)rendez-vous/g, '$1موعد');
+      else localized = localized.replace(/(\d+\s+)dossier\(s\)/g, '$1record(s)').replace(/(\d+\s+)rendez-vous/g, '$1appointment(s)');
       if (localized !== text) node.nodeValue = localized;
     }
   }
@@ -31,30 +34,58 @@ function applyLanguageToUI(root = document) {
       for (const attr of ['placeholder', 'aria-label', 'title']) {
         const value = element.getAttribute(attr);
         if (!value) continue;
-        const translated = arabic ? translations[value] : Object.keys(translations).find(key => translations[key] === value);
+        const translated = dictionary?.[value];
         if (translated) element.setAttribute(attr, translated);
       }
     }
   }
 }
 function setLanguage(language) {
-  S.language = language === 'ar' ? 'ar' : 'fr';
+  S.language = ['fr', 'en', 'ar'].includes(language) ? language : 'fr';
   try { localStorage.setItem('kine-clinic-language', S.language); } catch { /* preference storage is optional */ }
   render();
+}
+const AR_LABELS = { 'Patient': 'المريض', 'Cure': 'دورة العلاج', 'Rendez-vous': 'الموعد', 'Séance': 'الجلسة', 'Facture': 'الفاتورة', 'Praticien': 'الممارس', 'Compte': 'الحساب', 'Identifiant': 'المعرّف', 'Date': 'التاريخ', 'Date de naissance': 'تاريخ الميلاد', 'Date de début': 'تاريخ البداية', 'Date de séance': 'تاريخ الجلسة', 'Date de facture': 'تاريخ الفاتورة', 'Date du paiement': 'تاريخ الدفع', 'Montant': 'المبلغ', 'Montant de la facture': 'مبلغ الفاتورة', 'Remise': 'الخصم', 'Montant du paiement': 'مبلغ الدفع' };
+const DYNAMIC_MESSAGES = [
+  [/^(.+) invalide\.$/, (label) => AR_LABELS[label] ? `${AR_LABELS[label]} غير صالح.` : null],
+  [/^Ce créneau chevauche le rendez-vous de (.+) pour ce praticien\.$/, name => `يتداخل هذا الموعد مع موعد ${name} لدى هذا الممارس.`],
+  [/^Le paiement dépasse le solde dû de (\d+) DA\.$/, amount => `يتجاوز الدفع الرصيد المستحق وقدره ${amount} دج.`],
+  [/^Choisissez un mot de passe de sauvegarde d’au moins (\d+) caractères\.$/, count => `اختر كلمة مرور للنسخة الاحتياطية من ${count} حرفًا على الأقل.`],
+  [/^Version de démonstration limitée à (\d+) patients\. Importez une licence pour en ajouter\.$/, count => `النسخة التجريبية محدودة بـ ${count} مريضًا. استورد ترخيصًا لإضافة المزيد.`]
+];
+const EN_LABELS = { 'Patient': 'Patient', 'Cure': 'Treatment course', 'Rendez-vous': 'Appointment', 'Séance': 'Session', 'Facture': 'Invoice', 'Praticien': 'Practitioner', 'Compte': 'Account', 'Identifiant': 'Identifier', 'Date': 'Date', 'Date de naissance': 'Date of birth', 'Date de début': 'Start date', 'Date de séance': 'Session date', 'Date de facture': 'Invoice date', 'Date du paiement': 'Payment date', 'Montant': 'Amount', 'Montant de la facture': 'Invoice amount', 'Remise': 'Discount', 'Montant du paiement': 'Payment amount' };
+const DYNAMIC_MESSAGES_EN = [
+  [/^(.+) invalide\.$/, label => EN_LABELS[label] ? `Invalid ${EN_LABELS[label].toLocaleLowerCase('en-GB')}.` : null],
+  [/^Ce créneau chevauche le rendez-vous de (.+) pour ce praticien\.$/, name => `This time slot overlaps with ${name}'s appointment with this practitioner.`],
+  [/^Le paiement dépasse le solde dû de (\d+) DA\.$/, amount => `The payment exceeds the outstanding balance of ${amount} DZD.`],
+  [/^Choisissez un mot de passe de sauvegarde d’au moins (\d+) caractères\.$/, count => `Choose a backup password that is at least ${count} characters long.`],
+  [/^Version de démonstration limitée à (\d+) patients\. Importez une licence pour en ajouter\.$/, count => `The demo version is limited to ${count} patients. Import a license to add more.`]
+];
+function localizeMessage(message) {
+  const text = String(message || '');
+  const dictionary = S.language === 'ar' ? translations : S.language === 'en' ? englishTranslations : null;
+  if (!dictionary) return text;
+  if (dictionary[text]) return dictionary[text];
+  for (const [pattern, build] of S.language === 'ar' ? DYNAMIC_MESSAGES : DYNAMIC_MESSAGES_EN) {
+    const match = pattern.exec(text);
+    const result = match && build(...match.slice(1));
+    if (result) return result;
+  }
+  return text;
 }
 const call = async (command, payload) => {
   const result = await window.kineClinic.invoke(command, payload);
   if (!result.ok) throw new Error(result.message);
   return result.data;
 };
-const money = value => `${Number(value || 0).toLocaleString(locale())} ${S.language === 'ar' ? 'دج' : 'DA'}`;
+const money = value => `${Number(value || 0).toLocaleString(locale())} ${S.language === 'ar' ? 'دج' : S.language === 'en' ? 'DZD' : 'DA'}`;
 const today = () => {
   const d = new Date();
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 };
 const dateLabel = value => value ? new Date(`${String(value).slice(0, 10)}T12:00:00`).toLocaleDateString(locale()) : '—';
 const statusLabel = value => ({ planned: 'Prévu', confirmed: 'Confirmé', completed: 'Réalisé', cancelled: 'Annulé', absent: 'Absent', active: 'En cours', closed: 'Terminée', issued: 'À payer', partial: 'Partielle', paid: 'Payée' }[value] || value || '—');
-let S = { view: 'dashboard', session: null, first: false, patients: [], items: [], date: today(), mode: 'day', patientId: null, language: (() => { try { return localStorage.getItem('kine-clinic-language') === 'ar' ? 'ar' : 'fr'; } catch { return 'fr'; } })() };
+let S = { view: 'dashboard', session: null, first: false, patients: [], items: [], date: today(), mode: 'day', patientId: null, language: (() => { try { const saved = localStorage.getItem('kine-clinic-language'); return ['fr', 'en', 'ar'].includes(saved) ? saved : 'fr'; } catch { return 'fr'; } })() };
 let dashboardTimer = null;
 let dashboardSearchTimer = null;
 const NAV = [['dashboard', 'Tableau de bord'], ['patients', 'Patients'], ['agenda', 'Agenda'], ['sessions', 'Séances'], ['invoices', 'Facturation'], ['reports', 'Rapports'], ['settings', 'Paramètres']];
@@ -80,7 +111,7 @@ function table(headers, rows, emptyMessage) {
   return `<div class="card table-card"><div class="table-scroll"><table><thead><tr>${headers.map(header => `<th>${header}</th>`).join('')}</tr></thead><tbody>${rows.join('')}</tbody></table></div></div>`;
 }
 function shell() {
-  return `<div class="shell"><aside class="side"><div class="brand"><div class="mark">K</div><div><b>KINE-CLINIC</b><small>Gestion de cabinet</small></div></div><div class="language-picker" role="group" aria-label="Langue"><button type="button" class="${S.language === 'fr' ? 'selected' : ''}" data-language="fr" aria-pressed="${S.language === 'fr'}">Français</button><button type="button" class="${S.language === 'ar' ? 'selected' : ''}" data-language="ar" aria-pressed="${S.language === 'ar'}">العربية</button></div><nav class="nav">${navigationForRole().map(([key, label]) => `<button class="${S.view === key || (S.view === 'patient' && key === 'patients') ? 'active' : ''}" data-nav="${key}"><span>${label}</span></button>`).join('')}</nav><div class="foot"><small>${esc(S.session.username)} · ${esc(({admin:'Administrateur',practitioner:'Praticien',reception:'Accueil'})[S.session.role] || S.session.role)}</small><br><button class="secondary" data-action="logout">Déconnexion</button></div></aside><main class="content" id="content"></main></div>`;
+  return `<div class="shell"><aside class="side"><div class="brand"><div class="mark">K</div><div><b>KINE-CLINIC</b><small>Gestion de cabinet</small></div></div><div class="language-picker" role="group" aria-label="Langue"><button type="button" class="${S.language === 'fr' ? 'selected' : ''}" data-language="fr" aria-pressed="${S.language === 'fr'}">Français</button><button type="button" class="${S.language === 'en' ? 'selected' : ''}" data-language="en" aria-pressed="${S.language === 'en'}">English</button><button type="button" class="${S.language === 'ar' ? 'selected' : ''}" data-language="ar" aria-pressed="${S.language === 'ar'}">العربية</button></div><nav class="nav">${navigationForRole().map(([key, label]) => `<button class="${S.view === key || (S.view === 'patient' && key === 'patients') ? 'active' : ''}" data-nav="${key}"><span>${label}</span></button>`).join('')}</nav><div class="foot"><small>${esc(S.session.username)} · ${esc(({admin:'Administrateur',practitioner:'Praticien',reception:'Accueil'})[S.session.role] || S.session.role)}</small><br><button class="secondary" data-action="logout">Déconnexion</button></div></aside><main class="content" id="content"></main></div>`;
 }
 function modal(title, body, save, saveLabel = 'Enregistrer') {
   const dialog = $('#modal');
@@ -96,21 +127,45 @@ function modal(title, body, save, saveLabel = 'Enregistrer') {
     errorBox.textContent = '';
     submit.disabled = true;
     try { await save(Object.fromEntries(new FormData(form))); dialog.close(); await render(); }
-    catch (error) { const message = error.message || 'Une erreur est survenue.'; errorBox.textContent = S.language === 'ar' ? (translations[message] || message) : (Object.keys(translations).find(key => translations[key] === message) || message); errorBox.hidden = false; errorBox.focus?.(); submit.disabled = false; }
+    catch (error) { const message = error.message || 'Une erreur est survenue.'; errorBox.textContent = localizeMessage(message); errorBox.hidden = false; errorBox.focus?.(); submit.disabled = false; }
   };
   return form;
 }
 function notify(message) {
   const box = $('#notice');
-  if (!box) { window.alert(message); return; }
-  box.textContent = S.language === 'ar' ? (translations[message] || message) : (Object.keys(translations).find(key => translations[key] === message) || message);
+  if (!box) { window.alert(localizeMessage(message)); return; }
+  box.textContent = localizeMessage(message);
   box.hidden = false;
   window.setTimeout(() => { box.hidden = true; }, 5000);
 }
+async function loadLicense() { try { S.license = await call('license.status'); } catch { S.license = null; } }
+function licenseBanner() {
+  const l = S.license;
+  if (!l) return '';
+  if (l.clockError) return `<div class="license-banner danger" role="alert"><b>Saisie suspendue</b> <span>${esc(l.error)}</span></div>`;
+  if (l.mode === 'demo_expired') return '<div class="license-banner danger" role="alert"><b>Démonstration terminée</b> <span>Lecture seule : consultation, impression et sauvegardes restent disponibles. Importez une licence dans Paramètres.</span></div>';
+  if (l.mode === 'expired') return '<div class="license-banner danger" role="alert"><b>Licence expirée</b> <span>Lecture seule : consultation, impression et sauvegardes restent disponibles. Importez une nouvelle licence dans Paramètres.</span></div>';
+  if (l.mode === 'demo') return `<div class="license-banner" role="status"><b>Version de démonstration</b> <span>${esc(l.daysLeft)}</span> <span>jour(s) restant(s)</span> · <span>${esc(l.maxPatients)}</span> <span>patients maximum</span></div>`;
+  if (l.mode === 'licensed' && l.daysLeft !== null && l.daysLeft <= 30) return `<div class="license-banner" role="status"><b>Licence bientôt expirée</b> <span>${esc(l.daysLeft)}</span> <span>jour(s) restant(s)</span></div>`;
+  return '';
+}
+function licenseCard() {
+  const l = S.license || {};
+  const state = { licensed: 'Licence active', demo: 'Version de démonstration', demo_expired: 'Démonstration terminée', expired: 'Licence expirée' }[l.mode] || '—';
+  const rows = [];
+  if (l.customer) rows.push(`<p><span class="muted">Titulaire</span> <b>${esc(l.customer)}</b></p>`);
+  if (l.mode === 'licensed') rows.push(l.expiresAt ? `<p><span class="muted">Expire le</span> <b>${dateLabel(l.expiresAt)}</b></p>` : '<p><span class="muted">Validité</span> <b>Illimitée</b></p>');
+  if (l.mode === 'demo') rows.push(`<p><span class="muted">Fin de la démonstration</span> <b>${dateLabel(l.demoEndsAt)}</b></p>`);
+  if (l.error) rows.push(`<p class="error">${esc(l.error)}</p>`);
+  return `<section class="card" id="licenseCard"><h2>Licence</h2><p><span class="pill ${l.mode === 'licensed' ? 'good' : ''}">${state}</span></p>${rows.join('')}<p><span class="muted">Code machine</span><br><code class="machine-code" id="machineCode">${esc(l.machineCode || '—')}</code></p><p class="small-note">Communiquez ce code à l’éditeur pour recevoir une licence liée à cet ordinateur.</p><div class="actions"><button class="secondary" data-action="import-license">Importer une licence</button></div></section>`;
+}
+const ACTION_LABELS = { create: 'Création', update: 'Modification', save: 'Enregistrement', view: 'Consultation', login: 'Connexion', login_failed: 'Échec de connexion', logout: 'Déconnexion', export: 'Export', restore: 'Restauration', cancel: 'Annulation', import: 'Import', create_admin: 'Création du compte administrateur' };
+const ENTITY_LABELS = { patient: 'Patient', record: 'Dossier clinique', course: 'Cure', appointment: 'Rendez-vous', session: 'Séance', invoice: 'Facture', payment: 'Paiement', user: 'Compte', auth: 'Connexion', backup: 'Sauvegarde', clinic: 'Cabinet', practitioner: 'Praticien', license: 'Licence' };
 async function render() {
   if (dashboardTimer) { clearInterval(dashboardTimer); dashboardTimer = null; }
   if (dashboardSearchTimer) { clearTimeout(dashboardSearchTimer); dashboardSearchTimer = null; }
-  if (!S.session) return login();
+  if (!S.session) { const flash = S.flash; S.flash = null; login(); if (flash) notify(flash); return; }
+  await loadLicense();
   const allowedViews = navigationForRole().map(item => item[0]).concat(['patient']);
   if (!allowedViews.includes(S.view)) S.view = 'dashboard';
   $('#app').innerHTML = shell();
@@ -124,17 +179,19 @@ async function render() {
     else if (S.view === 'reports') await reportsView();
     else if (S.view === 'settings') await settingsView();
   } catch (error) { $('#content').innerHTML = `<div class="card error">${esc(error.message)}</div>`; }
+  $('#content')?.insertAdjacentHTML('afterbegin', licenseBanner());
   applyLanguageToUI();
+  if (S.flash) { const message = S.flash; S.flash = null; notify(message); }
 }
 function login() {
-  $('#app').innerHTML = `<main class="login"><section class="login-card"><div class="brand"><div class="mark">K</div><div><b>KINE-CLINIC</b><small>Gestion locale du cabinet</small></div></div><div class="language-picker login-language" role="group" aria-label="Langue"><button type="button" class="${S.language === 'fr' ? 'selected' : ''}" data-language="fr" aria-pressed="${S.language === 'fr'}">Français</button><button type="button" class="${S.language === 'ar' ? 'selected' : ''}" data-language="ar" aria-pressed="${S.language === 'ar'}">العربية</button></div><div class="eyebrow login-eyebrow">ACCÈS SÉCURISÉ</div><h1>${S.first ? 'Créer le compte administrateur' : 'Bienvenue'}</h1><p class="muted">Vos données de cabinet sont conservées sur cet ordinateur.</p><form id="loginForm"><div class="field"><label>Nom d’utilisateur</label><input name="username" autocomplete="username" required autofocus></div><div class="field"><label>Mot de passe</label><input name="password" type="password" autocomplete="current-password" minlength="${S.first ? 10 : 1}" required></div><div class="error" id="loginError"></div><button class="wide">${S.first ? 'Créer le compte et commencer' : 'Ouvrir la session'}</button></form><p class="security-note">Ne partagez pas votre mot de passe. Verrouillez votre session lorsque vous quittez le poste.</p></section></main>`;
+  $('#app').innerHTML = `<main class="login"><section class="login-card"><div class="brand"><div class="mark">K</div><div><b>KINE-CLINIC</b><small>Gestion locale du cabinet</small></div></div><div class="language-picker login-language" role="group" aria-label="Langue"><button type="button" class="${S.language === 'fr' ? 'selected' : ''}" data-language="fr" aria-pressed="${S.language === 'fr'}">Français</button><button type="button" class="${S.language === 'en' ? 'selected' : ''}" data-language="en" aria-pressed="${S.language === 'en'}">English</button><button type="button" class="${S.language === 'ar' ? 'selected' : ''}" data-language="ar" aria-pressed="${S.language === 'ar'}">العربية</button></div><div class="eyebrow login-eyebrow">ACCÈS SÉCURISÉ</div><h1>${S.first ? 'Créer le compte administrateur' : 'Bienvenue'}</h1><p class="muted">Vos données de cabinet sont conservées sur cet ordinateur.</p><form id="loginForm"><div class="field"><label>Nom d’utilisateur</label><input name="username" autocomplete="username" required autofocus></div><div class="field"><label>Mot de passe</label><input name="password" type="password" autocomplete="current-password" minlength="${S.first ? 10 : 1}" required></div><div class="error" id="loginError"></div><button class="wide">${S.first ? 'Créer le compte et commencer' : 'Ouvrir la session'}</button></form><p class="security-note">Ne partagez pas votre mot de passe. Verrouillez votre session lorsque vous quittez le poste.</p></section></main>`;
   applyLanguageToUI();
   $('#loginForm').onsubmit = async event => {
     event.preventDefault();
     try {
       S.session = await call(S.first ? 'auth.create' : 'auth.login', Object.fromEntries(new FormData(event.target)));
       await render();
-    } catch (error) { $('#loginError').textContent = error.message; applyLanguageToUI($('#loginError')); }
+    } catch (error) { $('#loginError').textContent = localizeMessage(error.message); }
   };
 }
 async function dashboardView() {
@@ -197,7 +254,7 @@ async function patientView() {
     return `<tr><td><b>${esc(course.title)}</b><br><span class="subline">Début : ${dateLabel(course.started_at)}</span></td><td>${course.completed_sessions} / ${course.planned_sessions}</td><td>${remaining} restante(s)</td><td><span class="pill ${course.status === 'active' ? 'good' : ''}">${statusLabel(course.status)}</span></td></tr>`;
   });
   const historyRows = data.sessions.map(item => `<tr><td>${dateLabel(item.session_date)}</td><td>${esc(item.course || item.session_type || 'Séance')}</td><td>${esc(item.treatment || item.evolution || '—').slice(0, 120)}</td></tr>`);
-  const invoiceRows = data.invoices.map(invoice => `<tr><td>${esc(invoice.number)}</td><td>${dateLabel(invoice.issued_at)}</td><td>${money(invoice.total)}</td><td>${money(invoice.paid)}</td><td>${money(Math.max(0, invoice.total - invoice.paid))}</td></tr>`);
+  const invoiceRows = data.invoices.map(invoice => `<tr><td>${esc(invoice.number)}</td><td>${dateLabel(invoice.issued_at)}</td><td>${money(invoice.total)}</td><td>${money(invoice.paid)}</td><td>${invoice.status === 'cancelled' ? `<span class="pill">Annulée</span>` : money(Math.max(0, invoice.total - invoice.paid))}</td></tr>`);
   const clinicalSection = !isReception ? `<section class="card"><h2>Repères cliniques</h2><form id="recordForm" class="formgrid">${area('reason', 'Motif', data.record.reason)}${area('history', 'Antécédents pertinents', data.record.history)}${area('allergies', 'Allergies', data.record.allergies)}${area('contraindications', 'Contre-indications', data.record.contraindications)}${area('initial_assessment', 'Bilan initial', data.record.initial_assessment)}${area('objectives', 'Objectifs convenus', data.record.objectives)}${area('treatment_plan', 'Plan de prise en charge', data.record.treatment_plan)}${area('exercises', 'Exercices / conseils', data.record.exercises)}${area('private_notes', 'Notes cliniques', data.record.private_notes)}<div class="full form-footer"><span class="small-note">Modifications réservées aux personnes autorisées au cabinet.</span><button>Enregistrer le dossier</button></div></form></section>` : '';
   const careSections = !isReception ? `<section class="card section-card"><div class="section-heading"><div><h2>Cures et programmes</h2><p class="muted">Suivez le nombre de séances réalisées et restantes.</p></div><button data-action="new-course" data-id="${p.id}">＋ Nouvelle cure</button></div>${table(['Programme', 'Progression', 'À planifier', 'État'], courseRows, 'Aucune cure enregistrée.')}</section><section class="card section-card"><div class="section-heading"><div><h2>Historique des séances</h2><p class="muted">Les dernières séances liées au dossier.</p></div><button class="secondary" data-action="new-session-for-patient" data-id="${p.id}">＋ Ajouter une séance</button></div>${table(['Date', 'Cure / type', 'Suivi'], historyRows, 'Aucune séance enregistrée.')}</section>` : '';
   const billingSection = isAdmin ? `<section class="card section-card"><div class="section-heading"><div><h2>Factures</h2><p class="muted">Montants dus et règlements enregistrés.</p></div></div>${table(['N° facture', 'Date', 'Total', 'Payé', 'Solde'], invoiceRows, 'Aucune facture enregistrée.')}</section>` : '';
@@ -224,12 +281,12 @@ async function sessionsView() {
 }
 async function invoicesView() {
   S.items = await call('invoices.list');
-  const rows = S.items.map(invoice => `<tr><td><b>${esc(invoice.number)}</b></td><td><button class="text-button" data-action="patient-file" data-id="${invoice.patient_id}">${esc(invoice.patient)}</button></td><td>${dateLabel(invoice.issued_at)}</td><td>${money(invoice.total)}</td><td>${money(invoice.paid)}</td><td><b>${money(Math.max(0, invoice.total - invoice.paid))}</b></td><td><span class="pill ${invoice.status === 'paid' ? 'good' : ''}">${statusLabel(invoice.status)}</span></td><td>${invoice.total > invoice.paid ? `<button class="secondary small-button" data-action="payment" data-id="${invoice.id}">Enregistrer un paiement</button>` : '—'}</td></tr>`);
+  const rows = S.items.map(invoice => `<tr><td><b>${esc(invoice.number)}</b></td><td><button class="text-button" data-action="patient-file" data-id="${invoice.patient_id}">${esc(invoice.patient)}</button></td><td>${dateLabel(invoice.issued_at)}</td><td>${money(invoice.total)}</td><td>${money(invoice.paid)}</td><td><b>${money(invoice.balance)}</b></td><td><span class="pill ${invoice.status === 'paid' ? 'good' : ''}">${invoice.status === 'cancelled' ? 'Annulée' : statusLabel(invoice.status)}</span></td><td class="row-actions"><button class="secondary small-button" data-action="print-invoice" data-id="${invoice.id}">Imprimer</button>${invoice.status !== 'cancelled' && invoice.total > invoice.paid ? `<button class="secondary small-button" data-action="payment" data-id="${invoice.id}">Enregistrer un paiement</button>` : ''}${invoice.status !== 'cancelled' && invoice.paid === 0 ? `<button class="text-button" data-action="cancel-invoice" data-id="${invoice.id}">Annuler la facture</button>` : ''}</td></tr>`);
   $('#content').innerHTML = page('Facturation', 'Factures, règlements et soldes à percevoir.', `<div class="toolbar"><span class="muted">Un paiement partiel met à jour le solde automatiquement.</span></div>${table(['N° facture', 'Patient', 'Date', 'Total', 'Payé', 'Solde', 'Statut', ''], rows, 'Aucune facture enregistrée.') }<div id="notice" class="notice" hidden></div>`, '<button data-action="new-invoice">＋ Nouvelle facture</button>');
 }
 async function reportsView() {
   const report = await call('reports');
-  $('#content').innerHTML = page('Rapports', 'Indicateurs calculés à partir des opérations enregistrées.', `<div class="grid two"><section class="card"><h2>Encaissements mensuels</h2>${table(['Mois', 'Montant encaissé'], report.months.map(row => `<tr><td>${esc(row.month)}</td><td><b>${money(row.amount)}</b></td></tr>`), 'Aucun paiement saisi.')}</section><section class="card"><h2>Journal des opérations</h2><p class="muted">Les modifications récentes de l’application.</p>${table(['Date', 'Action', 'Domaine'], report.log.map(row => `<tr><td>${esc(String(row.created_at).replace('T', ' ').slice(0, 16))}</td><td>${esc(row.action)}</td><td>${esc(row.entity_type)}</td></tr>`), 'Journal vide.')}</section></div><div id="notice" class="notice" hidden></div>`);
+  $('#content').innerHTML = page('Rapports', 'Indicateurs calculés à partir des opérations enregistrées.', `<div class="grid two"><section class="card"><h2>Encaissements mensuels</h2>${table(['Mois', 'Montant encaissé'], report.months.map(row => `<tr><td>${esc(row.month)}</td><td><b>${money(row.amount)}</b></td></tr>`), 'Aucun paiement saisi.')}</section><section class="card"><h2>Journal des opérations</h2><p class="muted">Les modifications récentes de l’application.</p>${table(['Date', 'Utilisateur', 'Action', 'Domaine', 'Référence'], report.log.map(row => `<tr><td>${esc(String(row.created_at).replace('T', ' ').slice(0, 16))}</td><td>${esc(row.username || '—')}</td><td>${esc(ACTION_LABELS[row.action] || row.action)}</td><td>${esc(ENTITY_LABELS[row.entity_type] || row.entity_type)}</td><td>${esc(row.entity_id)}</td></tr>`), 'Journal vide.')}</section></div><div id="notice" class="notice" hidden></div>`);
 }
 async function refreshAccounts() {
   const accounts = await call('accounts.list');
@@ -243,8 +300,9 @@ async function accountForm(account = null) {
 }
 async function settingsView() {
   const [clinic, practitioners, dashboard] = await Promise.all([call('clinic.get'), call('practitioners.list'), call('dashboard')]);
-  $('#content').innerHTML = page('Paramètres', 'Configuration de base et protection des données.', `<div class="grid two"><section class="card full"><div class="section-heading"><div><h2>Comptes et accès</h2><p class="muted">Admin : accès complet. Praticien : dossiers cliniques, cures et séances. Accueil : coordonnées patients et agenda, sans données cliniques ni financières.</p></div><button data-action="new-account">＋ Créer un compte</button></div><div id="accountList" class="practitioner-list"></div></section><section class="card"><h2>Informations du cabinet</h2><form id="clinicForm" class="formgrid">${input('name', 'Nom du cabinet', clinic.name)}${input('phone', 'Téléphone', clinic.phone)}${input('email', 'E-mail', clinic.email, 'email')}${input('nif', 'NIF', clinic.nif)}${input('nis', 'NIS', clinic.nis)}${input('rc', 'N° RC', clinic.rc)}${area('address', 'Adresse', clinic.address)}${area('footer', 'Pied de facture', clinic.footer)}<div class="full form-footer"><span></span><button>Enregistrer les informations</button></div></form></section><section class="card"><h2>Praticiens</h2><p class="muted">Le praticien sélectionné est associé au rendez-vous et utilisé pour éviter les chevauchements.</p><div class="practitioner-list">${practitioners.map(person => `<div class="practitioner-row"><span class="avatar">${esc(person.name.slice(0, 1).toUpperCase())}</span><b>${esc(person.name)}</b></div>`).join('') || '<span class="muted">Aucun praticien</span>'}</div><form id="practitionerForm" class="inline-form"><input name="name" placeholder="Nom du praticien" aria-label="Nom du praticien" minlength="2" required><button>Ajouter</button></form></section><section class="card"><h2>Sauvegarde et restauration</h2><p class="muted">Une copie de la base est créée automatiquement chaque jour et les 14 dernières sont conservées sur cet ordinateur.</p><p class="backup-status">${dashboard.backup ? `Dernière copie automatique : ${new Date(dashboard.backup).toLocaleString(locale())}` : 'La première copie automatique sera créée aujourd’hui.'}</p><div class="actions"><button class="secondary" data-action="backup">Exporter une copie externe</button><button class="text-button" data-action="restore">Restaurer une sauvegarde</button></div><p class="small-note">La sauvegarde automatique sur le même ordinateur ne remplace pas une copie externe sécurisée.</p></section><section class="card"><h2>Protection des dossiers</h2><ul class="plain-list"><li>Fermez votre session lorsque vous quittez le poste.</li><li>Réservez l’accès à l’ordinateur aux personnes autorisées.</li><li>Conservez les copies externes dans un endroit protégé.</li></ul></section></div><div id="notice" class="notice" hidden></div>`);
+  $('#content').innerHTML = page('Paramètres', 'Configuration de base et protection des données.', `<div class="grid two"><section class="card full"><div class="section-heading"><div><h2>Comptes et accès</h2><p class="muted">Admin : accès complet. Praticien : dossiers cliniques, cures et séances. Accueil : coordonnées patients et agenda, sans données cliniques ni financières.</p></div><button data-action="new-account">＋ Créer un compte</button></div><div id="accountList" class="practitioner-list"></div></section><section class="card"><h2>Informations du cabinet</h2><form id="clinicForm" class="formgrid">${input('name', 'Nom du cabinet', clinic.name)}${input('phone', 'Téléphone', clinic.phone)}${input('email', 'E-mail', clinic.email, 'email')}${input('nif', 'NIF', clinic.nif)}${input('nis', 'NIS', clinic.nis)}${input('rc', 'N° RC', clinic.rc)}${area('address', 'Adresse', clinic.address)}${area('footer', 'Pied de facture', clinic.footer)}<div class="full form-footer"><span></span><button>Enregistrer les informations</button></div></form></section><section class="card"><h2>Praticiens</h2><p class="muted">Le praticien sélectionné est associé au rendez-vous et utilisé pour éviter les chevauchements.</p><div class="practitioner-list">${practitioners.map(person => `<div class="practitioner-row"><span class="avatar">${esc(person.name.slice(0, 1).toUpperCase())}</span><b>${esc(person.name)}</b></div>`).join('') || '<span class="muted">Aucun praticien</span>'}</div><form id="practitionerForm" class="inline-form"><input name="name" placeholder="Nom du praticien" aria-label="Nom du praticien" minlength="2" required><button>Ajouter</button></form></section><section class="card"><h2>Sauvegarde et restauration</h2><p class="muted">Une copie de la base est créée automatiquement chaque jour et les 14 dernières sont conservées sur cet ordinateur.</p><p class="backup-status">${dashboard.backup ? `Dernière copie automatique : ${new Date(dashboard.backup).toLocaleString(locale())}` : 'La première copie automatique sera créée aujourd’hui.'}</p><div class="actions"><button class="secondary" data-action="backup">Exporter une copie externe</button><button class="text-button" data-action="restore">Restaurer une sauvegarde</button></div><p class="small-note">La sauvegarde automatique sur le même ordinateur ne remplace pas une copie externe sécurisée.</p><p class="small-note">Les copies externes sont chiffrées : un mot de passe de 12 caractères minimum est demandé et ne peut pas être récupéré en cas d’oubli.</p></section><section class="card"><h2>Protection des dossiers</h2><ul class="plain-list"><li>Fermez votre session lorsque vous quittez le poste.</li><li>Réservez l’accès à l’ordinateur aux personnes autorisées.</li><li>Conservez les copies externes dans un endroit protégé.</li></ul></section></div><div id="notice" class="notice" hidden></div>`);
   await refreshAccounts();
+  $('#content .grid.two')?.insertAdjacentHTML('beforeend', licenseCard());
   $('#clinicForm').onsubmit = async event => { event.preventDefault(); try { await call('clinic.save', Object.fromEntries(new FormData(event.target))); notify('Informations du cabinet enregistrées.'); } catch (error) { notify(error.message); } };
   $('#practitionerForm').onsubmit = async event => { event.preventDefault(); try { await call('practitioners.add', Object.fromEntries(new FormData(event.target))); await render(); notify('Praticien ajouté.'); } catch (error) { notify(error.message); } };
 }
@@ -305,6 +363,35 @@ async function paymentForm(invoiceId) {
   const balance = Math.max(0, invoice.total - invoice.paid);
   modal(`Règlement · ${esc(invoice.number)}`, `<p class="muted">Solde restant : <strong>${money(balance)}</strong></p><div class="formgrid">${input('amount', 'Montant reçu (DA)', balance, 'number', `min="1" max="${balance}" required`)}${input('payment_date', 'Date du paiement', today(), 'date', 'required')}${select('method', 'Mode de paiement', ['Espèces', 'Carte', 'Virement', 'Chèque', 'Autre'].map(method => ({ value: method, label: method })), 'Espèces')}${input('reference', 'Référence (facultatif)', '')}</div>`, values => call('payments.add', { ...values, invoice_id: invoiceId }), 'Enregistrer le paiement');
 }
+function backupExportForm() {
+  modal('Exporter une sauvegarde chiffrée', `<p class="muted">Le fichier est chiffré. Sans ce mot de passe, il est impossible de le relire : conservez-le séparément de la sauvegarde.</p><div class="formgrid">${input('password', 'Mot de passe de la sauvegarde', '', 'password', 'required minlength="12" autocomplete="new-password"')}${input('confirm', 'Confirmer le mot de passe', '', 'password', 'required minlength="12" autocomplete="new-password"')}</div>`, async values => {
+    if (values.password !== values.confirm) throw new Error('Les deux mots de passe ne correspondent pas.');
+    if (await call('backup.export', { password: values.password })) S.flash = 'Sauvegarde chiffrée exportée et vérifiée.';
+  }, 'Choisir l’emplacement');
+}
+function backupRestoreForm(picked) {
+  modal('Restaurer une sauvegarde chiffrée', `<p class="muted">${esc(picked.name)}</p><div class="formgrid">${input('password', 'Mot de passe de la sauvegarde', '', 'password', 'required autocomplete="off"')}</div>`, async values => {
+    await call('backup.restore', { password: values.password });
+    S.session = null; S.patientId = null; S.first = (await call('auth.state')).first; S.flash = 'Sauvegarde restaurée. Reconnectez-vous.';
+  }, 'Restaurer');
+}
+function cancelInvoiceForm(invoiceId) {
+  const invoice = S.items.find(item => String(item.id) === String(invoiceId));
+  modal('Annuler la facture', `<p><b>${esc(invoice?.number || '')}</b></p><p class="muted">L’annulation est définitive et conservée dans le journal. Une facture annulée n’entre plus dans les soldes.</p><div class="formgrid">${area('reason', 'Motif de l’annulation', '', 'Obligatoire')}</div>`, values => call('invoices.cancel', { id: invoiceId, reason: values.reason }), 'Annuler la facture');
+}
+async function printInvoice(invoiceId) {
+  const data = await call('invoices.get', invoiceId);
+  const { invoice, lines, payments, patient, clinic } = data;
+  const demo = ['demo', 'demo_expired'].includes(S.license?.mode);
+  const legal = [['NIF', clinic.nif], ['NIS', clinic.nis], ['RC', clinic.rc]].filter(([, value]) => value).map(([label, value]) => `<span>${label}</span> <b>${esc(value)}</b>`).join(' · ');
+  const balance = invoice.status === 'cancelled' ? 0 : Math.max(0, invoice.total - invoice.paid);
+  let area = $('#printArea');
+  if (!area) { area = document.createElement('div'); area.id = 'printArea'; document.body.appendChild(area); }
+  area.innerHTML = `<article class="print-doc">${demo ? '<div class="print-watermark">VERSION DE DÉMONSTRATION</div>' : ''}${invoice.status === 'cancelled' ? '<div class="print-stamp">ANNULÉE</div>' : ''}<header class="print-head"><div><h1>${esc(clinic.name || 'KINE-CLINIC')}</h1>${clinic.practitioner ? `<p>${esc(clinic.practitioner)}</p>` : ''}${clinic.address ? `<p>${esc(clinic.address)}</p>` : ''}<p>${[clinic.phone, clinic.email].filter(Boolean).map(esc).join(' · ')}</p>${legal ? `<p>${legal}</p>` : ''}</div><div class="print-title"><h2>FACTURE</h2><p><span>N°</span> <b>${esc(invoice.number)}</b></p><p><span>Date</span> <b>${dateLabel(invoice.issued_at)}</b></p></div></header><section class="print-patient"><span>Patient</span> <b>${esc(patient.first_name)} ${esc(patient.last_name)}</b>${patient.number ? ` · <span>Dossier</span> ${esc(patient.number)}` : ''}${patient.phone ? `<br>${esc(patient.phone)}` : ''}${patient.address ? `<br>${esc(patient.address)}` : ''}</section><table class="print-lines"><thead><tr><th>Désignation</th><th>Qté</th><th>Prix unitaire</th><th>Total</th></tr></thead><tbody>${lines.map(line => `<tr><td>${esc(line.description)}</td><td>${esc(line.quantity)}</td><td>${money(line.unit_price)}</td><td>${money(line.total)}</td></tr>`).join('')}</tbody></table><table class="print-totals"><tbody><tr><th>Sous-total</th><td>${money(invoice.subtotal)}</td></tr>${invoice.discount ? `<tr><th>Remise</th><td>${money(invoice.discount)}</td></tr>` : ''}<tr class="grand"><th>Total</th><td>${money(invoice.total)}</td></tr><tr><th>Déjà réglé</th><td>${money(invoice.paid)}</td></tr><tr><th>Solde dû</th><td>${money(balance)}</td></tr></tbody></table>${payments.length ? `<section class="print-payments"><h3>Règlements</h3><ul>${payments.map(payment => `<li>${dateLabel(payment.payment_date)} · ${esc(payment.method)} · ${money(payment.amount)}${payment.reference ? ` · ${esc(payment.reference)}` : ''}</li>`).join('')}</ul></section>` : ''}${invoice.status === 'cancelled' ? `<p class="print-cancel"><span>Motif d’annulation</span> : ${esc(invoice.cancel_reason || '')}</p>` : ''}${clinic.footer ? `<footer class="print-footer">${esc(clinic.footer)}</footer>` : ''}</article>`;
+  applyLanguageToUI(area);
+  window.addEventListener('afterprint', () => { area.innerHTML = ''; }, { once: true });
+  window.print();
+}
 document.addEventListener('click', async event => {
   const target = event.target.closest('[data-action], [data-nav], [data-language]');
   if (!target) return;
@@ -328,12 +415,17 @@ document.addEventListener('click', async event => {
     else if (action === 'new-session-for-patient') await sessionForm({}, Number(targetId));
     else if (action === 'new-invoice') await invoiceForm();
     else if (action === 'payment') await paymentForm(targetId);
-    else if (action === 'backup') { if (await call('backup.export')) notify('Sauvegarde exportée et vérifiée.'); }
+    else if (action === 'backup') backupExportForm();
     else if (action === 'restore') {
-      if (window.confirm('Restaurer cette sauvegarde remplacera les données actuelles. Une copie de sécurité sera créée avant le remplacement. Continuer ?')) {
-        if (await call('backup.restore')) { S.session = null; S.patientId = null; await render(); notify('Sauvegarde restaurée. Reconnectez-vous.'); }
+      const picked = await call('backup.choose');
+      if (picked && window.confirm(localizeMessage('Restaurer cette sauvegarde remplacera les données actuelles. Une copie de sécurité sera créée avant le remplacement. Continuer ?'))) {
+        if (picked.encrypted) backupRestoreForm(picked);
+        else if (await call('backup.restore', {})) { S.session = null; S.patientId = null; await render(); notify('Sauvegarde restaurée. Reconnectez-vous.'); }
       }
     }
+    else if (action === 'print-invoice') await printInvoice(targetId);
+    else if (action === 'cancel-invoice') cancelInvoiceForm(targetId);
+    else if (action === 'import-license') { const status = await call('license.import'); if (status) { S.license = status; await render(); notify('Licence importée et vérifiée.'); } }
     else if (action === 'close') $('#modal').close();
   } catch (error) { notify(error.message); }
 });

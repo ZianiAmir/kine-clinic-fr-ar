@@ -1,13 +1,15 @@
 {
   "name": "kine-clinic",
-  "version": "2.1.6",
+  "version": "2.2.1",
   "description": "Gestion professionnelle locale de cabinet de kinésithérapie",
   "main": "main.js",
   "scripts": {
     "start": "electron .",
     "dist": "node scripts/build-installer.js",
-    "check": "node --check main.js && node --check preload.js && node --check app.js && node --check translations.js && node --check database-restore.js && node --check scripts/build-installer.js",
-    "test": "node --test"
+    "check": "node --check main.js && node --check preload.js && node --check app.js && node --check translations.js && node --check translations-en.js && node --check database-restore.js && node --check backup-crypto.js && node --check license.js && node --check license-public-key.js && node --check tools/license-tool.js && node --check scripts/build-installer.js",
+    "test": "node --test",
+    "license:keygen": "node tools/license-tool.js keygen",
+    "license:issue": "node tools/license-tool.js issue"
   },
   "devDependencies": {
     "electron": "^45.8.1",
@@ -20,10 +22,15 @@
       "main.js",
       "preload.js",
       "database-restore.js",
+      "backup-crypto.js",
+      "license.js",
+      "license-public-key.js",
       "index.html",
       "translations.js",
+      "translations-en.js",
       "app.js",
-      "LISEZMOI.txt"
+      "LISEZMOI.txt",
+      "LICENSE.txt"
     ],
     "asar": true,
     "win": {
@@ -45,10 +52,13 @@
       "createStartMenuShortcut": true,
       "shortcutName": "KINE-CLINIC",
       "deleteAppDataOnUninstall": false,
-      "runAfterFinish": true
+      "runAfterFinish": true,
+      "license": "LICENSE.txt"
     }
   },
   "overrides": {
     "tar": "^8.1.9"
-  }
+  },
+  "license": "UNLICENSED",
+  "private": true
 }

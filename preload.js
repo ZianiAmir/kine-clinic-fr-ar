@@ -8,7 +8,7 @@ const allowedCommands = new Set([
   'patients.list', 'patients.search', 'patients.get', 'patients.save', 'records.save', 'courses.save',
   'appointments.list', 'appointments.save',
   'sessions.list', 'sessions.save', 'invoices.list', 'invoices.save', 'payments.add',
-  'reports', 'backup.export', 'backup.restore'
+  'invoices.cancel', 'invoices.get', 'reports', 'backup.export', 'backup.choose', 'backup.restore', 'license.status', 'license.import'
 ]);
 
 contextBridge.exposeInMainWorld('kineClinic', {

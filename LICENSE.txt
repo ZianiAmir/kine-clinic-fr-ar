@@ -1,0 +1,34 @@
+﻿KINE-CLINIC — CONTRAT DE LICENCE UTILISATEUR FINAL
+Copyright © 2026 ZianiAmir. Tous droits réservés.
+
+[MODÈLE À FAIRE VALIDER PAR UN JURISTE AVANT COMMERCIALISATION. Remplacez « ZianiAmir » par l’identité légale du titulaire des droits.]
+
+1. OBJET
+Le présent contrat encadre l’utilisation du logiciel KINE-CLINIC (le « Logiciel ») par le cabinet qui l’installe (le « Licencié »). Le titulaire des droits est désigné ci-après l’« Éditeur ». En installant ou en utilisant le Logiciel, le Licencié accepte ce contrat.
+
+2. VERSION DE DÉMONSTRATION
+Sans licence valide, le Logiciel fonctionne en mode démonstration : durée limitée à 30 jours à compter du premier lancement et 20 dossiers patients au maximum. À l’issue de cette période, le Logiciel passe en lecture seule : le Licencié conserve l’accès à ses données, à l’impression et aux sauvegardes, mais ne peut plus en saisir de nouvelles tant qu’une licence valide n’est pas importée. Les documents imprimés en démonstration portent la mention « Version de démonstration ».
+
+3. LICENCE
+Une licence valide est un fichier signé délivré par l’Éditeur, éventuellement lié à un ordinateur précis et limité dans le temps. Elle confère au Licencié un droit d’utilisation personnel, non exclusif et non cessible du Logiciel, pour les besoins de son seul cabinet, sur le nombre de postes prévu par la licence. Le fichier de licence ne peut être ni copié pour d’autres cabinets, ni modifié, ni cédé.
+
+4. RESTRICTIONS
+Sauf dans les limites où la loi l’autorise, le Licencié s’interdit de copier le Logiciel pour des tiers, de le revendre, de le sous-licencier, de contourner ou de supprimer le mécanisme de licence, ou de modifier la date de l’ordinateur pour prolonger la démonstration ou une licence.
+
+5. DONNÉES ET PROTECTION DES DONNÉES PERSONNELLES
+Le Logiciel fonctionne hors ligne : les données sont enregistrées sur l’ordinateur du Licencié et ne sont transmises ni à l’Éditeur ni à un tiers. Le Licencié reste seul responsable du traitement des données de ses patients, notamment de ses obligations au titre de la loi algérienne n° 18-07 relative à la protection des personnes physiques dans le traitement des données à caractère personnel (déclarations ou autorisations auprès de l’ANPDP, information et consentement des patients, désignation d’un responsable le cas échéant, registre des traitements), ainsi que de la sécurité de son poste, de ses comptes et de ses sauvegardes. La perte du mot de passe d’une sauvegarde chiffrée est irrémédiable.
+
+6. USAGE PROFESSIONNEL
+Le Logiciel est un outil de gestion administrative et de suivi. Il ne constitue pas un dispositif médical et ne remplace pas le jugement du professionnel de santé. Le Licencié vérifie l’exactitude des documents qu’il émet, notamment les factures et leurs mentions légales et fiscales.
+
+7. GARANTIE ET RESPONSABILITÉ
+Le Logiciel est fourni « en l’état ». Dans les limites permises par la loi, l’Éditeur n’est pas responsable des pertes de données, des pertes d’exploitation ou des dommages indirects. Il appartient au Licencié d’effectuer des sauvegardes externes régulières.
+
+8. DURÉE ET RÉSILIATION
+Le contrat dure aussi longtemps que le Licencié utilise le Logiciel. En cas de manquement grave, l’Éditeur peut mettre fin à la licence ; le Licencié conserve alors l’accès en lecture et l’export de ses données.
+
+9. DROIT APPLICABLE
+Le présent contrat est soumis au droit algérien. Les tribunaux algériens sont compétents, sauf disposition légale contraire.
+
+10. COMPOSANTS TIERS
+Le Logiciel embarque Electron et ses dépendances, distribués sous leurs propres licences (notamment MIT), dont les textes accompagnent l’application installée.

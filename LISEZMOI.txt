@@ -1,15 +1,20 @@
-KINE-CLINIC 2.1.6 — INSTALLATEUR WINDOWS
+KINE-CLINIC 2.2.1 — INSTALLATEUR WINDOWS
 
-Le programme d’installation pèse environ 100 Mo et demande environ 320 Mo d’espace disque après installation. Cette taille comprend le moteur Chromium d’Electron, nécessaire au fonctionnement local de l’application. Les langues inutiles du moteur Electron ont été retirées pour alléger le package. L’interface propose le français et l’arabe ; le choix de langue est mémorisé sur cet ordinateur et l’arabe active la mise en page de droite à gauche.
+Le programme d’installation pèse environ 100 Mo et demande environ 320 Mo d’espace disque après installation. Cette taille comprend le moteur Chromium d’Electron, nécessaire au fonctionnement local de l’application. Les langues inutiles du moteur Electron ont été retirées pour alléger le package. L’interface propose le français, l’anglais et l’arabe ; le choix de langue est mémorisé sur cet ordinateur et l’arabe active la mise en page de droite à gauche.
 
 INSTALLATION
-1. Double-cliquez sur KINE-CLINIC-2.1.6-Windows-x64-Setup.exe.
+1. Double-cliquez sur KINE-CLINIC-2.2.1-Windows-x64-Setup.exe.
 2. Si Windows affiche un avertissement d’éditeur inconnu, vérifiez que le fichier provient de la livraison KINE-CLINIC attendue, puis choisissez « Informations complémentaires » et « Exécuter quand même ».
 3. Choisissez le dossier d’installation, puis terminez l’assistant.
 4. Lancez KINE-CLINIC depuis le raccourci du Bureau ou le menu Démarrer.
 5. Au premier lancement, créez votre compte administrateur. Choisissez un mot de passe d’au moins 10 caractères.
 
 Le programme est compilé sans certificat de signature numérique. L’installateur ajoute des raccourcis au Bureau et au menu Démarrer. La désinstallation retire le programme, mais conserve les dossiers patients et les sauvegardes locales.
+
+LICENCE ET VERSION DE DÉMONSTRATION
+Sans licence, KINE-CLINIC fonctionne en démonstration pendant 30 jours à partir du premier lancement, avec 20 patients au maximum. Ensuite l’application passe en lecture seule : vous gardez l’accès à vos dossiers, à l’impression et aux sauvegardes, mais la saisie est suspendue.
+Pour activer une licence : ouvrez Paramètres > Licence, relevez le « Code machine » et communiquez-le à l’éditeur. Vous recevez un fichier .kclic ; cliquez sur « Importer une licence » et choisissez ce fichier. La licence est stockée dans le dossier de données de l’application et n’est pas modifiée par une restauration de sauvegarde.
+Ne modifiez pas la date de l’ordinateur : un retour en arrière de plus d’un jour suspend la saisie jusqu’à correction de la date.
 
 DONNÉES ET CONFIDENTIALITÉ
 KINE-CLINIC conserve les dossiers dans une base locale sur cet ordinateur et fonctionne sans connexion Internet. Aucune donnée n’est envoyée vers un service en ligne.
@@ -19,7 +24,13 @@ Les données sont enregistrées dans le profil Windows de l’application, sous 
 SAUVEGARDES ET RESTAURATION
 Une sauvegarde vérifiée est créée automatiquement chaque jour. L’application conserve les 14 sauvegardes automatiques les plus récentes sur cet ordinateur.
 
-Pour protéger les données contre une panne ou la perte de l’ordinateur, ouvrez Paramètres, puis exportez une sauvegarde vers un support externe sécurisé. Pour restaurer une copie, choisissez Paramètres > Restaurer une sauvegarde. L’application crée une copie de la base actuelle avant le remplacement et ferme la session après restauration.
+Les sauvegardes automatiques restent sur cet ordinateur, au même niveau de protection que la base elle-même : activez BitLocker (chiffrement du disque Windows) pour protéger l’ensemble. Les copies EXTERNES sont chiffrées (AES-256) avec un mot de passe de 12 caractères minimum que vous choisissez : s’il est perdu, la copie est irrécupérable. Ouvrez Paramètres > Exporter une copie externe, puis enregistrez le fichier .kcbak sur un support externe sécurisé. Pour restaurer une copie, choisissez Paramètres > Restaurer une sauvegarde (fichier .kcbak, ou ancienne copie .db). L’application crée une copie de la base actuelle avant le remplacement et ferme la session après restauration.
+
+FACTURATION
+Chaque facture peut être imprimée (Facturation > Imprimer) avec les informations du cabinet, y compris NIF, NIS et RC saisis dans Paramètres. Une facture sans paiement peut être annulée avec un motif obligatoire ; elle reste conservée et n’entre plus dans les soldes. Vérifiez auprès de votre comptable les mentions légales et fiscales obligatoires sur vos factures.
+
+JOURNAL
+Connexions, échecs de connexion, consultations de dossiers, créations, modifications, exports et restaurations sont journalisés (Rapports). Le journal ne peut être ni modifié ni effacé depuis l’application.
 
 AGENDA
 Les conflits d’horaires sont contrôlés par praticien.

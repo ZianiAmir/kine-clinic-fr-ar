@@ -12,3 +12,8 @@ dist/
 backups/
 .DS_Store
 Thumbs.db
+
+# Licences : la clé privée et les licences clients ne vont JAMAIS dans le dépôt
+*.pem
+*.kclic
+licences-emises/
